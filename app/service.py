@@ -3,6 +3,7 @@
 The CLI and the API both open the app through here, so a ticket paused in one can be approved from
 the other, even after a restart, because the paused graph lives in the checkpoint db.
 """
+import secrets
 import sqlite3
 import threading
 from dataclasses import dataclass, field
@@ -48,3 +49,18 @@ def open_app(reset: bool = False) -> App:
         reset_data(conn, saver)
     deps = Deps(conn=conn, gateway=PaymentGateway(conn), retriever=get_retriever(), kg=build_kg(conn))
     return App(conn=conn, saver=saver, graph=build_graph(deps, saver))
+
+
+def lead_for(token: str) -> str | None:
+    # which lead a token belongs to. compare_digest so a wrong token takes the same time as a right one
+    for known, lead_id in config.LEAD_TOKENS.items():
+        if token and secrets.compare_digest(token, known):
+            return lead_id
+    return None
+
+
+def list_customers(conn: sqlite3.Connection) -> list[dict]:
+    # demo login screen needs the list. a real app would have proper accounts instead
+    rows = conn.execute("SELECT customer_id, name, region FROM customers ORDER BY customer_id").fetchall()
+    orders = conn.execute("SELECT order_id, customer_id FROM orders ORDER BY order_id").fetchall()
+    return [{**dict(r), "orders": [o["order_id"] for o in orders if o["customer_id"] == r["customer_id"]]} for r in rows]

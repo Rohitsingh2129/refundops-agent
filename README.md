@@ -102,8 +102,14 @@ pip install -r requirements.txt
 cp .env.example .env                                # pick MODEL, add GROQ_API_KEY if using Groq
 ollama pull qwen3:8b                                # only for local models
 
+streamlit run ui/app.py                             # UI on :8501, runs the agent in the same process
+```
+
+The UI works on its own. Run the API as well only if you want the HTTP endpoints, and point the UI at it with `API_URL`:
+
+```bash
 uvicorn app.api:api                                 # API on :8000
-streamlit run ui/app.py                             # UI on :8501
+API_URL=http://localhost:8000 streamlit run ui/app.py
 ```
 
 Command line:
@@ -117,7 +123,7 @@ python -m app.cli approve <ticket_id> --as lead-anita
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 72 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 74 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```
@@ -129,14 +135,28 @@ docker compose up --build                 # API on :8000, UI on :8501, as two se
 docker build -t refundops . && docker run -p 7860:7860 --env-file .env refundops   # everything on one port
 ```
 
-The image's default command (`scripts/start.sh`) runs the API inside the container and serves the UI on `$PORT` (7860 by default), which is what single-port hosts like Hugging Face Spaces expect.
+The image's default command (`scripts/start.sh`) runs the API inside the container and serves the UI on `$PORT` (7860 by default), so it fits any host that gives you a single port.
 
 CI (`.github/workflows/ci.yml`):
-- every push runs the unit tests and the retrieval eval, then builds the image and boots it the way the host runs it
-- pushes to `main` deploy to a Hugging Face Space once those pass (needs an `HF_TOKEN` secret and an `HF_SPACE` variable)
-- the full golden eval on Groq is a manual job, because one run uses most of the free tier's daily token budget, which the live demo shares
+- every push runs the unit tests and the retrieval eval, then builds the image and boots it the way a host would
+- the full golden eval on Groq is a manual job, because one run uses most of the free tier's daily token budget, which a live demo shares
 
-For a public demo, set these on the host: `MODEL=groq:openai/gpt-oss-120b`, `FAST_MODEL=groq:openai/gpt-oss-20b`, `GROQ_API_KEY`, `LEAD_TOKENS`, `RESET_ON_START=1`, and `DEMO_LEAD_TOKEN` (one of the lead tokens, pre-filled in the UI so visitors can try the approval side).
+## Deploy
+
+A free public demo fits on Streamlit Community Cloud in embedded mode: no `API_URL`, so the UI runs the ticket service in its own process. Create the app from this repo with `ui/app.py` as the main file and Python 3.13, then add these secrets (TOML format):
+
+```toml
+GROQ_API_KEY = "..."
+MODEL = "groq:openai/gpt-oss-120b"
+FAST_MODEL = "groq:openai/gpt-oss-20b"
+LEAD_TOKENS = "some-long-random-token:lead-demo"
+DEMO_LEAD_TOKEN = "some-long-random-token"
+RESET_ON_START = "1"
+```
+
+`DEMO_LEAD_TOKEN` pre-fills the lead token in the UI so visitors can try the approval side. `RESET_ON_START` puts the seed data back on every restart. The app redeploys on every push to `main`.
+
+The Docker image runs on any container host with the same variables set as environment variables.
 
 ## Layout
 
@@ -153,6 +173,7 @@ app/
   services/         fake order system and payment gateway
   api.py, cli.py    front doors
 ui/app.py           Streamlit customer chat and lead approval queue
+ui/backend.py       talks to the API over HTTP, or runs the service in process
 evals/              golden set, red-team cards, retrieval set, runners
 fixtures/           seed customers and orders
 knowledge/policies/ the policy documents
@@ -171,3 +192,7 @@ All customers, orders and policies are synthetic, on purpose. The golden labels 
 - The eval set is 39 hand-written cases. It catches regressions and the attacks it was written for, nothing beyond that.
 
 Built while working through the "Production-Ready AI Systems" course case study.
+
+## License
+
+MIT, see `LICENSE`.

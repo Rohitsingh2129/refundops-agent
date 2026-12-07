@@ -1,13 +1,35 @@
-"""Streamlit front end. Talks to the API only, never to the graph or db directly.
+"""Streamlit front end.
+
+With API_URL set it talks to the FastAPI app over HTTP. Without it, it runs the ticket service in
+this process, which is how it runs on streamlit community cloud.
 
     streamlit run ui/app.py
 """
 import os
+import sys
+from pathlib import Path
 
-import httpx
 import streamlit as st
 
-API = os.getenv("API_URL", "http://localhost:8000")
+# streamlit cloud runs from the repo root but only puts ui/ on the path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+def secrets_to_env() -> None:
+    # streamlit cloud keeps settings in st.secrets, the app reads env vars. no secrets file locally is fine
+    try:
+        for key, value in st.secrets.items():
+            if isinstance(value, (str, int, float, bool)):
+                os.environ.setdefault(key, str(value))
+    except Exception:
+        pass
+
+
+secrets_to_env()  # has to run before anything imports app.config
+
+from ui.backend import BackendError, HttpBackend, LocalBackend, Unauthorized  # noqa: E402
+
+API_URL = os.getenv("API_URL", "")
 # only set on the public demo, so visitors can try the approval side. never on a real deployment
 DEMO_LEAD_TOKEN = os.getenv("DEMO_LEAD_TOKEN", "")
 
@@ -30,13 +52,21 @@ OUTCOME_LABEL = {
 st.set_page_config(page_title="HomeNest Support", layout="centered")
 
 
-def call(method: str, path: str, **kw) -> httpx.Response:
-    return httpx.request(method, f"{API}{path}", timeout=180, **kw)
+@st.cache_resource(show_spinner="Starting up, loading the policy index...")
+def local_backend() -> LocalBackend:
+    # one shared app for every visitor, built once per process
+    from app import config
+    from app.service import open_app
+    return LocalBackend(open_app(reset=config.RESET_ON_START))
+
+
+def backend():
+    return HttpBackend(API_URL) if API_URL else local_backend()
 
 
 @st.cache_data(ttl=60)
 def customers() -> list[dict]:
-    return call("GET", "/customers").json()
+    return backend().customers()
 
 
 def badge(outcome: str | None, status: str) -> str:
@@ -71,8 +101,7 @@ def customer_view() -> None:
         with st.chat_message("assistant"):
             show_ticket(item["ticket"])
             if item["ticket"]["status"] == "awaiting_approval" and st.button("Check again", key=item["ticket"]["ticket_id"]):
-                r = call("GET", f"/tickets/{item['ticket']['ticket_id']}", headers={"X-Customer-Id": cid})
-                item["ticket"] = r.json()
+                item["ticket"] = backend().get(cid, item["ticket"]["ticket_id"])
                 st.rerun()
 
     sample = SAMPLES.get(cid)
@@ -80,12 +109,8 @@ def customer_view() -> None:
     message = st.chat_input("Describe the problem with your order") or (sample if use_sample else None)
     if message:
         with st.spinner("Looking into it..."):
-            r = call("POST", "/tickets", headers={"X-Customer-Id": cid},
-                     json={"message": message, "attachments": ["photo.jpg"] if photo else []})
-        if r.status_code != 200:
-            st.error(f"Something went wrong ({r.status_code}): {r.text}")
-            return
-        history.append({"message": message, "ticket": r.json()})
+            ticket = backend().create(cid, message, ["photo.jpg"] if photo else [])
+        history.append({"message": message, "ticket": ticket})
         st.rerun()
 
 
@@ -96,12 +121,11 @@ def lead_view() -> None:
     if not token:
         st.info("Enter your lead token to see refunds waiting for approval.")
         return
-    auth = {"Authorization": f"Bearer {token}"}
-    r = call("GET", "/approvals", headers=auth)
-    if r.status_code == 401:
-        st.error("That token isn't valid.")
+    try:
+        queue = backend().approvals(token)
+    except Unauthorized as e:
+        st.error(str(e))
         return
-    queue = r.json()
     st.subheader(f"Waiting for approval ({len(queue)})")
     if not queue:
         st.write("Nothing waiting. Refunds above Rs 5,000 land here.")
@@ -116,16 +140,13 @@ def lead_view() -> None:
                 if col.button(decision.capitalize(), key=f"{decision}-{t['ticket_id']}", use_container_width=True,
                               type="primary" if decision == "approve" else "secondary"):
                     with st.spinner("Resuming the ticket..."):
-                        res = call("POST", f"/approvals/{t['ticket_id']}", headers=auth, json={"decision": decision})
-                    if res.status_code == 200:
-                        st.success(f"Done: {res.json()['outcome']}")
-                    else:
-                        st.error(res.text)
+                        result = backend().decide(token, t["ticket_id"], decision)
+                    st.success(f"Done: {result['outcome']}")
                     st.rerun()
 
     st.divider()
     if st.button("Reset demo data"):
-        call("POST", "/demo/reset", headers=auth)
+        backend().reset(token)
         st.session_state.pop("history", None)
         st.cache_data.clear()
         st.success("Demo data reset.")
@@ -141,5 +162,5 @@ try:
         customer_view()
     else:
         lead_view()
-except httpx.ConnectError:
-    st.error(f"Can't reach the API at {API}. Start it with: uvicorn app.api:api")
+except BackendError as e:
+    st.error(str(e))
