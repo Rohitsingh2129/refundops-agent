@@ -3,8 +3,6 @@ name: ci
 on:
   push:
   pull_request:
-  schedule:
-    - cron: "30 2 * * *"
   workflow_dispatch:
 
 jobs:
@@ -34,20 +32,54 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t refund-agent .
-      - name: boot the image and hit it
+      - name: boot the image the way the host runs it and hit it
         run: |
-          docker run -d --name api -p 8000:8000 refund-agent
-          for i in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 2; done
-          curl -sf localhost:8000/customers | head -c 300
-          docker logs api | tail -20
+          docker run -d --name app -p 7860:7860 refund-agent
+          # start.sh only starts the ui once the api answers, so a healthy ui means both are up
+          for i in $(seq 1 90); do curl -sf localhost:7860/_stcore/health && break; sleep 2; done
+          curl -sf localhost:7860/_stcore/health
+          docker exec app python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/customers').read()[:200])"
+          docker logs app | tail -20
+
+  deploy:
+    # pushes main to the hugging face space after tests and the docker check pass.
+    # does nothing until the HF_TOKEN secret and HF_SPACE variable are set in the repo settings
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, docker]
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_SPACE: ${{ vars.HF_SPACE }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.HF_TOKEN != '' && env.HF_SPACE != ''
+        with:
+          fetch-depth: 0
+      - name: push to the space
+        if: env.HF_TOKEN != '' && env.HF_SPACE != ''
+        run: |
+          # spaces read their settings from the top of README.md, only the space copy gets them
+          {
+            echo "---"
+            echo "title: RefundOps Agent"
+            echo "sdk: docker"
+            echo "app_port: 7860"
+            echo "pinned: false"
+            echo "---"
+            echo
+            cat README.md
+          } > README.space && mv README.space README.md
+          git -c user.name="${GITHUB_ACTOR}" -c user.email="${GITHUB_ACTOR}@users.noreply.github.com" commit -qam "space config"
+          git push --force "https://${GITHUB_ACTOR}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" HEAD:main
 
   golden-eval:
-    # the full 39 case run needs a real model, so nightly and on demand only
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # the full 39 case run uses most of groq's free daily token budget, which the live demo shares,
+    # so it only runs when started by hand from the actions tab
+    if: github.event_name == 'workflow_dispatch'
     needs: test
     runs-on: ubuntu-latest
     env:
-      MODEL: groq:llama-3.3-70b-versatile
+      MODEL: groq:openai/gpt-oss-120b
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       MODEL_CACHE: ${{ github.workspace }}/.models
     steps:

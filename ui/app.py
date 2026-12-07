@@ -8,6 +8,8 @@ import httpx
 import streamlit as st
 
 API = os.getenv("API_URL", "http://localhost:8000")
+# only set on the public demo, so visitors can try the approval side. never on a real deployment
+DEMO_LEAD_TOKEN = os.getenv("DEMO_LEAD_TOKEN", "")
 
 SAMPLES = {
     "C002": "Hi, my BlendPro blender from order 4471 arrived with a cracked jar. I bought it in the holiday sale. Can I still get a refund?",
@@ -88,7 +90,9 @@ def customer_view() -> None:
 
 
 def lead_view() -> None:
-    token = st.text_input("Lead token", type="password", help="Set on the server with LEAD_TOKENS")
+    if DEMO_LEAD_TOKEN:
+        st.caption("Demo mode: the lead token is filled in for you. A real deployment keeps it secret.")
+    token = st.text_input("Lead token", value=DEMO_LEAD_TOKEN, type="password", help="Set on the server with LEAD_TOKENS")
     if not token:
         st.info("Enter your lead token to see refunds waiting for approval.")
         return
