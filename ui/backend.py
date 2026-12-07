@@ -1,8 +1,8 @@
 """The six things the UI needs from the ticket service, two ways to get them.
 
 HttpBackend talks to the FastAPI app (docker compose, any host that runs both).
-LocalBackend runs the same ticket service inside the streamlit process, for hosts that only run
-the streamlit app. Both enforce the same rules: customers only see their own tickets, and lead
+LocalBackend runs the same ticket service inside the ui process, for hosts that only run the ui,
+like a hugging face space. Both enforce the same rules: customers only see their own tickets, and lead
 actions need a valid lead token.
 """
 import httpx

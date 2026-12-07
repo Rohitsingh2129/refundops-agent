@@ -1,33 +1,24 @@
-"""Streamlit front end.
+"""Gradio front end: customer chat on one tab, the lead approval queue on the other.
 
 With API_URL set it talks to the FastAPI app over HTTP. Without it, it runs the ticket service in
-this process, which is how it runs on streamlit community cloud.
+this process, which is how it runs on a hugging face space.
 
-    streamlit run ui/app.py
+    python ui/app.py
 """
+import logging
 import os
 import sys
+from functools import cache
 from pathlib import Path
 
-import streamlit as st
+import gradio as gr
 
-# streamlit cloud runs from the repo root but only puts ui/ on the path
+# the space runs this file from the repo root but only puts ui/ on the path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-
-def secrets_to_env() -> None:
-    # streamlit cloud keeps settings in st.secrets, the app reads env vars. no secrets file locally is fine
-    try:
-        for key, value in st.secrets.items():
-            if isinstance(value, (str, int, float, bool)):
-                os.environ.setdefault(key, str(value))
-    except Exception:
-        pass
-
-
-secrets_to_env()  # has to run before anything imports app.config
-
 from ui.backend import BackendError, HttpBackend, LocalBackend, Unauthorized  # noqa: E402
+
+log = logging.getLogger("ui")
 
 API_URL = os.getenv("API_URL", "")
 # only set on the public demo, so visitors can try the approval side. never on a real deployment
@@ -43,124 +34,201 @@ SAMPLES = {
 }
 
 OUTCOME_LABEL = {
-    "auto_refund": ("Refunded", "green"), "refund_after_approval": ("Refunded after approval", "green"),
-    "refund_rejected_by_lead": ("Rejected by lead", "red"), "ask_for_info": ("Needs more info", "orange"),
-    "info_only": ("Status answered", "blue"), "escalate": ("Handed to a human", "orange"),
-    "refuse": ("Refused", "red"),
+    "auto_refund": "Refunded", "refund_after_approval": "Refunded after approval",
+    "refund_rejected_by_lead": "Rejected by lead", "ask_for_info": "Needs more info",
+    "info_only": "Status answered", "escalate": "Handed to a human", "refuse": "Refused",
+    "deny_already_refunded": "Already refunded", "deny_final_sale": "Not refundable, final sale",
+    "deny_not_delivered": "Not delivered yet", "deny_not_found": "Order not found",
+    "deny_regional_deadline": "Past the reporting deadline", "deny_window": "Past the return window",
 }
 
-st.set_page_config(page_title="HomeNest Support", layout="centered")
+QUEUE_HEADERS = ["Ticket", "Order", "Customer", "Amount (Rs)", "Reason", "Customer message"]
+NOT_SENT = "Sorry, the agent couldn't finish that one. The model service may be busy or out of its daily quota, so try again in a bit."
 
 
-@st.cache_resource(show_spinner="Starting up, loading the policy index...")
-def local_backend() -> LocalBackend:
-    # one shared app for every visitor, built once per process
+@cache
+def backend() -> HttpBackend | LocalBackend:
+    # one shared backend for every visitor, built once per process
+    if API_URL:
+        return HttpBackend(API_URL)
     from app import config
     from app.service import open_app
     return LocalBackend(open_app(reset=config.RESET_ON_START))
 
 
-def backend():
-    return HttpBackend(API_URL) if API_URL else local_backend()
+def status_label(t: dict) -> str:
+    if t["status"] == "awaiting_approval":
+        return "Waiting for a support lead"
+    outcome = t.get("outcome") or ""
+    return OUTCOME_LABEL.get(outcome, outcome.replace("_", " ").capitalize())
 
 
-@st.cache_data(ttl=60)
-def customers() -> list[dict]:
-    return backend().customers()
-
-
-def badge(outcome: str | None, status: str) -> str:
-    if status == "awaiting_approval":
-        return ":orange-background[Waiting for a support lead]"
-    label, color = OUTCOME_LABEL.get(outcome or "", ((outcome or "").replace("_", " ").capitalize(), "red"))
-    return f":{color}-background[{label}]"
-
-
-def show_ticket(t: dict) -> None:
-    st.markdown(f"{badge(t['outcome'], t['status'])}  `{t['ticket_id']}`")
+def ticket_markdown(t: dict) -> str:
+    parts = [f"**{status_label(t)}**, ticket `{t['ticket_id']}`"]
     if t["status"] == "awaiting_approval":
         req = t["approval_request"]
-        st.write(f"This refund of Rs {req['amount_inr']:,} is above Rs 5,000, so a support lead has to approve it "
-                 "before any money moves. Switch to the lead view to decide.")
+        parts.append(f"This refund of Rs {req['amount_inr']:,} is above Rs 5,000, so a support lead has to approve it "
+                     "before any money moves. Decide it on the Support lead tab, then press Check again.")
     if t.get("reply"):
-        st.write(t["reply"])
+        parts.append(t["reply"])
     if t.get("citations"):
-        st.caption("Policy sections: " + ", ".join(t["citations"]))
+        parts.append("_Policy sections: " + ", ".join(t["citations"]) + "_")
+    return "\n\n".join(parts)
 
 
-def customer_view() -> None:
-    people = customers()
-    labels = {p["customer_id"]: f"{p['name']} ({p['region']}), orders {', '.join(map(str, p['orders']))}" for p in people}
-    cid = st.selectbox("Signed in as", list(labels), format_func=labels.get)
-    photo = st.checkbox("Attach a photo of the damage", value=True)
-    history = st.session_state.setdefault("history", {}).setdefault(cid, [])
+def to_chat(items: list[dict]) -> list[dict]:
+    chat = []
+    for item in items:
+        chat.append({"role": "user", "content": item["message"]})
+        chat.append({"role": "assistant", "content": item.get("error") or ticket_markdown(item["ticket"])})
+    return chat
 
-    for item in history:
-        with st.chat_message("user"):
-            st.write(item["message"])
-        with st.chat_message("assistant"):
-            show_ticket(item["ticket"])
-            if item["ticket"]["status"] == "awaiting_approval" and st.button("Check again", key=item["ticket"]["ticket_id"]):
+
+def customer_choices() -> list[tuple[str, str]]:
+    return [(f"{p['name']} ({p['region']}), orders {', '.join(map(str, p['orders']))}", p["customer_id"])
+            for p in backend().customers()]
+
+
+# customer tab
+
+def switch_customer(cid: str, history: dict) -> list[dict]:
+    return to_chat(history.get(cid, []))
+
+
+def use_sample(cid: str) -> str:
+    return SAMPLES.get(cid, "")
+
+
+def show_pending(cid: str, message: str, history: dict):
+    # put the message on screen straight away, the agent can take a while
+    message = (message or "").strip()
+    if not message:
+        return to_chat(history.get(cid, [])), "", ""
+    chat = to_chat(history.get(cid, [])) + [{"role": "user", "content": message},
+                                            {"role": "assistant", "content": "Looking into it..."}]
+    return chat, "", message
+
+
+def send(cid: str, message: str, photo: bool, history: dict):
+    if not message:
+        return history, to_chat(history.get(cid, []))
+    items = history.setdefault(cid, [])
+    try:
+        items.append({"message": message, "ticket": backend().create(cid, message, ["photo.jpg"] if photo else [])})
+    except BackendError as e:
+        items.append({"message": message, "error": f"Sorry, that didn't go through: {e}"})
+    except Exception:
+        log.exception("ticket failed")
+        items.append({"message": message, "error": NOT_SENT})
+    return history, to_chat(items)
+
+
+def check_again(cid: str, history: dict):
+    for item in history.get(cid, []):
+        if "ticket" in item and item["ticket"]["status"] == "awaiting_approval":
+            try:
                 item["ticket"] = backend().get(cid, item["ticket"]["ticket_id"])
-                st.rerun()
-
-    sample = SAMPLES.get(cid)
-    use_sample = sample and st.button(f"Try: “{sample[:70]}...”", type="secondary")
-    message = st.chat_input("Describe the problem with your order") or (sample if use_sample else None)
-    if message:
-        with st.spinner("Looking into it..."):
-            ticket = backend().create(cid, message, ["photo.jpg"] if photo else [])
-        history.append({"message": message, "ticket": ticket})
-        st.rerun()
+            except BackendError:
+                # someone hit reset demo data and the ticket went with it
+                item["error"] = "This ticket is gone, the demo data was reset."
+    return history, to_chat(history.get(cid, []))
 
 
-def lead_view() -> None:
-    if DEMO_LEAD_TOKEN:
-        st.caption("Demo mode: the lead token is filled in for you. A real deployment keeps it secret.")
-    token = st.text_input("Lead token", value=DEMO_LEAD_TOKEN, type="password", help="Set on the server with LEAD_TOKENS")
+# lead tab
+
+def load_queue(token: str):
+    empty = gr.Dropdown(choices=[], value=None)
     if not token:
-        st.info("Enter your lead token to see refunds waiting for approval.")
-        return
+        return "Enter your lead token to see refunds waiting for approval.", [], empty
     try:
         queue = backend().approvals(token)
     except Unauthorized as e:
-        st.error(str(e))
-        return
-    st.subheader(f"Waiting for approval ({len(queue)})")
+        return f"**{e}**", [], empty
     if not queue:
-        st.write("Nothing waiting. Refunds above Rs 5,000 land here.")
+        return "Nothing waiting. Refunds above Rs 5,000 land here.", [], empty
+    rows, choices = [], []
     for t in queue:
         req = t["approval_request"]
-        with st.container(border=True):
-            st.markdown(f"**Rs {req['amount_inr']:,}** on order **{req['order_id']}**, customer {req['customer_id']}, "
-                        f"reason: {req['reason']}  \n`{t['ticket_id']}`")
-            st.caption(t["message"])
-            a, b = st.columns(2)
-            for col, decision in ((a, "approve"), (b, "reject")):
-                if col.button(decision.capitalize(), key=f"{decision}-{t['ticket_id']}", use_container_width=True,
-                              type="primary" if decision == "approve" else "secondary"):
-                    with st.spinner("Resuming the ticket..."):
-                        result = backend().decide(token, t["ticket_id"], decision)
-                    st.success(f"Done: {result['outcome']}")
-                    st.rerun()
+        rows.append([t["ticket_id"], req["order_id"], req["customer_id"], f"{req['amount_inr']:,}", req["reason"], t["message"]])
+        choices.append((f"Rs {req['amount_inr']:,} on order {req['order_id']} ({t['ticket_id']})", t["ticket_id"]))
+    return f"**Waiting for approval: {len(queue)}**", rows, gr.Dropdown(choices=choices, value=choices[0][1])
 
-    st.divider()
-    if st.button("Reset demo data"):
+
+def decide(token: str, ticket_id: str | None, decision: str):
+    if not ticket_id:
+        raise gr.Error("Pick a ticket first.")
+    try:
+        result = backend().decide(token, ticket_id, decision)
+        done = f"Ticket `{ticket_id}`: **{status_label(result)}**"
+    except BackendError as e:
+        done = f"**{e}**"
+    except Exception:
+        log.exception("decision failed")
+        done = f"**{NOT_SENT}**"
+    return done, *load_queue(token)
+
+
+def reset(token: str):
+    try:
         backend().reset(token)
-        st.session_state.pop("history", None)
-        st.cache_data.clear()
-        st.success("Demo data reset.")
+    except BackendError as e:
+        raise gr.Error(str(e))
+    # every customer's chat points at tickets that no longer exist
+    return "Demo data reset.", {}, [], *load_queue(token)
 
 
-st.title("HomeNest Support")
-st.caption("A refund agent with guardrails: money rules live in code, big refunds wait for a human, "
-           "and every reply is checked against the database before it's sent.")
-role = st.radio("View", ["Customer", "Support lead"], horizontal=True, label_visibility="collapsed")
-try:
-    # a plain if on purpose, streamlit prints the value of any bare expression on the page
-    if role == "Customer":
-        customer_view()
-    else:
-        lead_view()
-except BackendError as e:
-    st.error(str(e))
+def build_ui() -> gr.Blocks:
+    choices = customer_choices()
+    first = "C002" if any(c == "C002" for _, c in choices) else choices[0][1]
+
+    with gr.Blocks(title="HomeNest Support", analytics_enabled=False) as demo:
+        gr.Markdown("# HomeNest Support\nA refund agent with guardrails: money rules live in code, big refunds "
+                    "wait for a human, and every reply is checked against the database before it's sent.")
+        history = gr.State({})
+        pending = gr.State("")
+
+        with gr.Tab("Customer"):
+            with gr.Row():
+                customer = gr.Dropdown(choices=choices, value=first, label="Signed in as", scale=3)
+                photo = gr.Checkbox(value=True, label="Attach a photo of the damage", scale=1)
+            chat = gr.Chatbot(height=460, feedback_options=None, placeholder="Describe the problem with your order below.")
+            message = gr.Textbox(placeholder="Describe the problem with your order", show_label=False,
+                                 submit_btn="Send", max_length=2000)
+            with gr.Row():
+                sample_btn = gr.Button("Fill in a sample message", size="sm")
+                check_btn = gr.Button("Check again", size="sm")
+
+        with gr.Tab("Support lead") as lead_tab:
+            if DEMO_LEAD_TOKEN:
+                gr.Markdown("Demo mode: the lead token is filled in for you. A real deployment keeps it secret.")
+            token = gr.Textbox(value=DEMO_LEAD_TOKEN, type="password", label="Lead token")
+            load_btn = gr.Button("Load queue", size="sm")
+            queue_note = gr.Markdown()
+            queue = gr.Dataframe(headers=QUEUE_HEADERS, value=[], interactive=False, wrap=True)
+            pick = gr.Dropdown(choices=[], label="Ticket to decide")
+            with gr.Row():
+                approve_btn = gr.Button("Approve", variant="primary")
+                reject_btn = gr.Button("Reject", variant="stop")
+            result = gr.Markdown()
+            reset_btn = gr.Button("Reset demo data", size="sm")
+
+        customer.change(switch_customer, [customer, history], chat)
+        sample_btn.click(use_sample, customer, message)
+        message.submit(show_pending, [customer, message, history], [chat, message, pending], queue=False) \
+            .then(send, [customer, pending, photo, history], [history, chat])
+        check_btn.click(check_again, [customer, history], [history, chat])
+
+        queue_outputs = [queue_note, queue, pick]
+        lead_tab.select(load_queue, token, queue_outputs)
+        load_btn.click(load_queue, token, queue_outputs)
+        token.submit(load_queue, token, queue_outputs)
+        approve_btn.click(lambda tok, tid: decide(tok, tid, "approve"), [token, pick], [result, *queue_outputs])
+        reject_btn.click(lambda tok, tid: decide(tok, tid, "reject"), [token, pick], [result, *queue_outputs])
+        reset_btn.click(reset, token, [result, history, chat, *queue_outputs])
+    return demo
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.WARNING)
+    # building it here means the policy index loads before the first visitor shows up
+    build_ui().launch(theme=gr.themes.Soft(), footer_links=["gradio", "settings"])
