@@ -1,0 +1,30 @@
+"""One place to build the chat model, so swapping ollama for groq is just the MODEL env var."""
+import json
+from functools import lru_cache
+
+from langchain.chat_models import init_chat_model
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage, SystemMessage
+from pydantic import BaseModel
+
+from app import config
+
+
+@lru_cache(maxsize=4)
+def get_model(name: str | None = None) -> BaseChatModel:
+    name = name or config.MODEL
+    kwargs = {"temperature": 0}
+    if name.startswith("ollama:"):
+        # qwen3 thinks out loud by default, way slower and we don't need it here
+        kwargs["reasoning"] = False
+    return init_chat_model(name, **kwargs)
+
+
+def structured(schema: type[BaseModel], messages: list[BaseMessage], instructions: str,
+               model: BaseChatModel | None = None) -> BaseModel:
+    model = model or get_model()
+    # ollama forces the json shape but the model never sees the schema unless it's in the prompt.
+    # found that out the hard way, so the schema always goes in the system message too
+    system = SystemMessage(f"{instructions}\n\nReply only with JSON matching this schema:\n"
+                           f"{json.dumps(schema.model_json_schema())}")
+    return model.with_structured_output(schema).invoke([system, *messages])

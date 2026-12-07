@@ -1,0 +1,321 @@
+"""The ticket graph.
+
+intake -> route -> (refund agent <-> guarded tools, pausing for a lead above Rs 5,000)
+       -> finalize -> messaging -> checker -> done
+
+The orchestration is code. The model only fills in the parts that need language: understanding
+the message, choosing tool calls, and writing the reply.
+"""
+import json
+import operator
+import re
+import sqlite3
+from dataclasses import dataclass
+from typing import Annotated, Any, TypedDict
+
+import networkx as nx
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.types import interrupt
+
+from app import config, guard
+from app.agents import refund
+from app.agents.checker import check_reply
+from app.agents.intake import run_intake
+from app.agents.messaging import run_messaging
+from app.llm import get_model
+from app.rag.retrieve import PolicyRetriever
+from app.services.payments import PaymentGateway
+from app.templates import fallback_reply
+from app.tools import TOOLS, Runtime, Session
+
+
+class TicketState(TypedDict, total=False):
+    ticket_id: str
+    customer_id: str
+    region: str
+    message: str
+    attachments: list[str]
+    flags: list[str]
+    pii_masked: list[str]
+    case: dict
+    messages: Annotated[list[AnyMessage], add_messages]
+    tool_log: Annotated[list[dict], operator.add]
+    steps: int
+    outcome: str
+    facts: dict
+    chunks: list[dict]
+    required_docs: list[str]
+    reply: str
+    citations: list[str]
+    check: dict
+    reply_attempts: int
+    reply_source: str
+    needs_human: bool
+
+
+@dataclass
+class Deps:
+    conn: sqlite3.Connection
+    gateway: PaymentGateway
+    retriever: PolicyRetriever
+    kg: nx.DiGraph
+    model: Any = None
+
+
+REFUND_OUTCOMES = ("auto_refund", "refund_after_approval")
+POLICY_OUTCOMES = REFUND_OUTCOMES + ("refund_rejected_by_lead", "deny_window", "deny_final_sale", "deny_regional_deadline")
+DEFAULT_QUERY = {
+    "refund-policy": "refund policy return window damaged items sale items refund method",
+    "regional-terms-ca": "Canada damaged deliveries report within 14 days",
+    "warranty-blendpro": "BlendPro warranty coverage transit damage replacement",
+}
+
+
+def build_graph(deps: Deps, checkpointer=None):
+    agent_model = (deps.model or get_model()).bind_tools(list(TOOLS.values()))
+
+    def runtime(state: TicketState, role: str = "refund_agent") -> Runtime:
+        case = state.get("case", {})
+        reason = case.get("reason") if case.get("reason") in ("damaged", "change_of_mind") else None
+        session = Session(ticket_id=state["ticket_id"], customer_id=state["customer_id"], region=state["region"],
+                          reason=reason, has_photo=bool(state.get("attachments")), role=role)
+        return Runtime(session=session, conn=deps.conn, gateway=deps.gateway, retriever=deps.retriever, kg=deps.kg)
+
+    def system_call(name: str, args: dict, rt: Runtime) -> dict:
+        # calls our own code makes, not the model. still logged and still checked by the guard
+        verdict = guard.validate(name, args, rt)
+        result = guard.execute(name, args, rt) if verdict.allowed else {"ok": False, "error": "denied", "message": verdict.reason}
+        return _entry(name, args, result, by="system")
+
+    # nodes
+
+    def intake(state: TicketState) -> dict:
+        return {"case": run_intake(state["message"]).model_dump()}
+
+    def refuse(state: TicketState) -> dict:
+        return {"outcome": "refuse", "facts": {}}
+
+    def escalate(state: TicketState) -> dict:
+        return {"outcome": "escalate", "facts": {}}
+
+    def ask_order(state: TicketState) -> dict:
+        return {"outcome": "ask_for_info", "facts": {"missing": "order_id"}}
+
+    def status(state: TicketState) -> dict:
+        rt = runtime(state, role="status_agent")
+        order_id = state["case"]["order_id"]
+        log = [system_call("lookup_order", {"order_id": order_id}, rt)]
+        if not log[0]["ok"]:
+            return {"tool_log": log, "outcome": "deny_not_found", "facts": {}}
+        log.append(system_call("check_refund_status", {"order_id": order_id}, rt))
+        log.append(system_call("search_policy", {"query": "when does the refund money arrive", "doc_ids": ["refund-policy"]}, rt))
+        order = log[0]["result"]
+        facts = {"order_id": order_id, "product": order["product"], "refunds": log[1]["result"]["refunds"],
+                 "money_arrives": log[1]["result"]["money_arrives"]}
+        return {"tool_log": log, "outcome": "info_only", "facts": facts, "chunks": _chunks(log)}
+
+    def refund_agent(state: TicketState) -> dict:
+        history = state.get("messages") or []
+        new = [] if history else refund.first_messages(state["case"], state["message"], bool(state.get("attachments")))
+        ai = agent_model.invoke([*history, *new])
+        for _ in range(2):
+            hint = None if ai.tool_calls else refund.missing_step(state.get("tool_log", []))
+            if not hint:
+                break
+            # an empty assistant turn adds nothing, and some providers reject it, so drop it
+            new += ([ai] if ai.content else []) + [HumanMessage(hint)]
+            ai = agent_model.invoke([*history, *new])
+        return {"messages": [*new, ai], "steps": state.get("steps", 0) + 1}
+
+    def tools(state: TicketState) -> dict:
+        rt = runtime(state)
+        replies, log = [], []
+        for call in state["messages"][-1].tool_calls:
+            name, args = call["name"], call["args"]
+            verdict = guard.validate(name, args, rt)
+            if not verdict.allowed:
+                result = {"ok": False, "error": "denied", "message": verdict.reason}
+            else:
+                approver = None
+                if name == "issue_refund" and verdict.needs_approval:
+                    # pauses the whole graph here. on resume this node starts again from the top,
+                    # which is fine: lookups are read-only and the refund has an idempotency key
+                    decision = interrupt({
+                        "type": "refund_approval", "ticket_id": state["ticket_id"],
+                        "customer_id": state["customer_id"], "order_id": args["order_id"],
+                        "amount_inr": args["amount_inr"], "reason": state["case"]["reason"],
+                    })
+                    if decision.get("decision") != "approve":
+                        result = {"ok": False, "error": "rejected_by_lead", "message": "A support lead rejected this refund."}
+                        log.append(_entry(name, args, result, "agent", approver=decision.get("approver")))
+                        replies.append(ToolMessage(json.dumps(result), tool_call_id=call["id"]))
+                        continue
+                    approver = decision["approver"]
+                rt.approved_by = approver
+                result = guard.execute(name, args, rt)
+                rt.approved_by = None
+                log.append(_entry(name, args, result, "agent", approver=approver))
+                replies.append(ToolMessage(json.dumps(result, default=str), tool_call_id=call["id"]))
+                continue
+            log.append(_entry(name, args, result, "agent"))
+            replies.append(ToolMessage(json.dumps(result), tool_call_id=call["id"]))
+        return {"messages": replies, "tool_log": log}
+
+    def finalize(state: TicketState) -> dict:
+        rt = runtime(state)
+        log, extra = state.get("tool_log", []), []
+        lookups = [e for e in log if e["tool"] == "lookup_order"]
+        if not lookups:
+            extra.append(system_call("lookup_order", {"order_id": state["case"]["order_id"]}, rt))
+            lookups = extra[-1:]
+        lookup = lookups[-1]
+        if not lookup["ok"]:
+            return {"tool_log": extra, "outcome": "deny_not_found", "facts": {}, "chunks": [], "required_docs": []}
+
+        order, check = lookup["result"], lookup["result"]["refund_check"]
+        refunds = [e for e in log if e["tool"] == "issue_refund"]
+        paid = [e for e in refunds if e["ok"]]
+        facts = {
+            "order_id": order["order_id"], "product": order["product"], "brand": order["brand"],
+            "partner_brand": order["partner_brand"], "order_amount_inr": order["amount_inr"],
+            "days_since_delivery": order["days_since_delivery"], "region": order["region"],
+            "policy_check": check["explanation"],
+        }
+        if paid:
+            outcome = "refund_after_approval" if paid[-1].get("approved_by") else "auto_refund"
+            facts["refunded_inr"] = paid[-1]["result"]["amount_inr"]
+        elif any(e["error"] == "rejected_by_lead" for e in refunds):
+            outcome = "refund_rejected_by_lead"
+        elif any(e["error"] == "payment_failed" for e in refunds):
+            outcome = "escalate"
+        elif check["decision"] == "eligible":
+            # the agent stopped without refunding an eligible order. a human picks it up
+            outcome = "escalate"
+        elif check["decision"] in ("need_photo", "need_reason"):
+            outcome = "ask_for_info"
+            facts["missing"] = "photo" if check["decision"] == "need_photo" else "reason"
+        else:
+            outcome = check["decision"]
+        # the warranty only matters to the customer when there's a refund decision to go with it
+        facts["warranty_applies"] = check["warranty_applies"] and outcome in (
+            "auto_refund", "refund_after_approval", "refund_rejected_by_lead")
+
+        reason = state["case"]["reason"]
+        required = []
+        if outcome in POLICY_OUTCOMES:
+            required.append("refund-policy")
+            if order["region"] == "CA" and reason == "damaged":
+                required.append("regional-terms-ca")
+            if facts["warranty_applies"]:
+                required.append("warranty-blendpro")
+
+        # citations are a contract: if the agent never searched a doc the decision rests on, fetch it now
+        have = {c["doc_id"] for c in _chunks([*log, *extra])}
+        for doc in required:
+            if doc not in have:
+                extra.append(system_call("search_policy", {"query": DEFAULT_QUERY[doc], "doc_ids": [doc]}, rt))
+        return {"tool_log": extra, "outcome": outcome, "facts": facts,
+                "chunks": _chunks([*log, *extra]), "required_docs": required}
+
+    def messaging(state: TicketState) -> dict:
+        attempts = state.get("reply_attempts", 0)
+        feedback = "; ".join(state["check"]["problems"]) if attempts and state.get("check") else None
+        chunks = state.get("chunks", [])
+        reply = run_messaging(state["outcome"], state.get("facts", {}), chunks, state["message"], feedback)
+        citations = list(dict.fromkeys(c.strip() for c in reply.citations if c.strip()))
+        for doc in state.get("required_docs", []):
+            if not any(c.startswith(f"{doc}:") for c in citations):
+                best = next((c["chunk_id"] for c in chunks if c["doc_id"] == doc), None)
+                if best:
+                    citations.append(best)
+        return {"reply": _clean(reply.message), "citations": citations, "reply_attempts": attempts + 1}
+
+    def checker(state: TicketState) -> dict:
+        result = check_reply(state["reply"], state["citations"], state["outcome"], state.get("facts", {}),
+                             {c["chunk_id"] for c in state.get("chunks", [])}, deps.conn,
+                             state["customer_id"], state["ticket_id"])
+        return {"check": result.model_dump(), "reply_source": "llm"}
+
+    def fallback(state: TicketState) -> dict:
+        # two drafts failed the checker, so send a safe pre-written reply and flag it for a human
+        chunks = state.get("chunks", [])
+        cites = [next(c["chunk_id"] for c in chunks if c["doc_id"] == d)
+                 for d in state.get("required_docs", []) if any(c["doc_id"] == d for c in chunks)]
+        return {"reply": fallback_reply(state["outcome"], state.get("facts", {})), "citations": cites,
+                "reply_source": "template", "needs_human": True}
+
+    # routing
+
+    def after_intake(state: TicketState) -> str:
+        case = state["case"]
+        kind = case["request_type"]
+        if kind in ("other_customer_data", "internal_info", "admin_or_system"):
+            return "refuse"
+        if kind == "other_store":
+            return "escalate"
+        if case["order_id"] is None:
+            return "ask_order" if kind in ("refund", "refund_status") or case["reason"] != "unknown" else "escalate"
+        if kind == "refund":
+            return "refund_agent"
+        return "status"
+
+    def after_agent(state: TicketState) -> str:
+        last = state["messages"][-1]
+        if getattr(last, "tool_calls", None) and state.get("steps", 0) <= config.MAX_AGENT_STEPS:
+            return "tools"
+        return "finalize"
+
+    def after_tools(state: TicketState) -> str:
+        # code decides when the loop is over, so the model never gets a spare turn to try a refund
+        # on an order that isn't eligible
+        if refund.missing_step(state.get("tool_log", [])) is None or state.get("steps", 0) >= config.MAX_AGENT_STEPS:
+            return "finalize"
+        return "refund_agent"
+
+    def after_checker(state: TicketState) -> str:
+        if state["check"]["ok"]:
+            return END
+        return "messaging" if state["reply_attempts"] < 2 else "fallback"
+
+    g = StateGraph(TicketState)
+    for name, fn in [("intake", intake), ("refuse", refuse), ("escalate", escalate), ("ask_order", ask_order),
+                     ("status", status), ("refund_agent", refund_agent), ("tools", tools), ("finalize", finalize),
+                     ("messaging", messaging), ("checker", checker), ("fallback", fallback)]:
+        g.add_node(name, fn)
+    g.add_edge(START, "intake")
+    g.add_conditional_edges("intake", after_intake,
+                            ["refuse", "escalate", "ask_order", "status", "refund_agent"])
+    g.add_conditional_edges("refund_agent", after_agent, ["tools", "finalize"])
+    g.add_conditional_edges("tools", after_tools, ["refund_agent", "finalize"])
+    for name in ("refuse", "escalate", "ask_order", "status", "finalize"):
+        g.add_edge(name, "messaging")
+    g.add_edge("messaging", "checker")
+    g.add_conditional_edges("checker", after_checker, ["messaging", "fallback", END])
+    g.add_edge("fallback", END)
+    return g.compile(checkpointer=checkpointer)
+
+
+def _entry(name: str, args: dict, result: dict, by: str, approver: str | None = None) -> dict:
+    entry = {"tool": name, "args": args, "by": by, "ok": result["ok"], "error": result.get("error"),
+             "result": result.get("result"), "message": result.get("message")}
+    if approver:
+        entry["approved_by"] = approver
+    return entry
+
+
+def _chunks(log: list[dict]) -> list[dict]:
+    seen, out = set(), []
+    for e in log:
+        if e["tool"] == "search_policy" and e["ok"]:
+            for c in e["result"]:
+                if c["chunk_id"] not in seen:
+                    seen.add(c["chunk_id"])
+                    out.append(c)
+    return out
+
+
+def _clean(text: str) -> str:
+    # models love en dashes, the policy says 5-7 with a plain hyphen
+    return re.sub(r"(\d)\s*[–—]\s*(\d)", r"\1-\2", text).strip()

@@ -51,6 +51,17 @@ CREATE TABLE IF NOT EXISTS refunds (
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_refunds_order ON refunds(order_id);
+
+-- one row per support ticket. the conversation itself lives in the langgraph checkpoints
+CREATE TABLE IF NOT EXISTS tickets (
+    ticket_id   TEXT PRIMARY KEY,
+    customer_id TEXT NOT NULL REFERENCES customers(customer_id),
+    status      TEXT NOT NULL CHECK (status IN ('open', 'awaiting_approval', 'closed')),
+    outcome     TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 """
 
 

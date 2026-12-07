@@ -16,7 +16,7 @@ REFUND_ARRIVAL = "5-7 business days"
 
 Reason = Literal["damaged", "change_of_mind"]
 Decision = Literal[
-    "eligible", "need_photo", "deny_not_delivered", "deny_already_refunded",
+    "eligible", "need_photo", "need_reason", "deny_not_delivered", "deny_already_refunded",
     "deny_window", "deny_final_sale", "deny_regional_deadline",
 ]
 
