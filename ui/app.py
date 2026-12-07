@@ -132,6 +132,10 @@ st.caption("A refund agent with guardrails: money rules live in code, big refund
            "and every reply is checked against the database before it's sent.")
 role = st.radio("View", ["Customer", "Support lead"], horizontal=True, label_visibility="collapsed")
 try:
-    customer_view() if role == "Customer" else lead_view()
+    # a plain if on purpose, streamlit prints the value of any bare expression on the page
+    if role == "Customer":
+        customer_view()
+    else:
+        lead_view()
 except httpx.ConnectError:
     st.error(f"Can't reach the API at {API}. Start it with: uvicorn app.api:api")
