@@ -19,11 +19,12 @@ services:
 
   ui:
     build: .
-    command: ["streamlit", "run", "ui/app.py", "--server.port", "8501", "--server.address", "0.0.0.0"]
+    command: ["python", "ui/app.py"]
     environment:
       API_URL: http://api:8000
+      GRADIO_SERVER_NAME: 0.0.0.0
     ports:
-      - "8501:8501"
+      - "7860:7860"
     depends_on:
       api:
         condition: service_healthy

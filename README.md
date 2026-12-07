@@ -4,7 +4,7 @@ A customer-support agent that handles refund requests end to end. It reads the c
 
 The model never gets the final say on money. Eligibility, amounts, permissions and approvals are enforced in plain Python, and every reply is checked against the database before the customer sees it.
 
-Built with **LangGraph** (control flow, human approval via `interrupt`), **LangChain** (models, tools, retrieval), **FastAPI**, **Streamlit**, SQLite, and a local or hosted LLM (Ollama `qwen3:8b` locally, `gpt-oss-120b` and `gpt-oss-20b` on Groq in the cloud).
+Built with **LangGraph** (control flow, human approval via `interrupt`), **LangChain** (models, tools, retrieval), **FastAPI**, **Gradio**, SQLite, and a local or hosted LLM (Ollama `qwen3:8b` locally, `gpt-oss-120b` and `gpt-oss-20b` on Groq in the cloud).
 
 > Demo case: *"My BlendPro blender from order 4471 arrived with a cracked jar. I bought it in the holiday sale. Can I still get a refund?"* The order is from Canada, the brand is a partner brand and it cost Rs 6,499. The agent finds three policies that apply (general refund policy v4, Canada terms, BlendPro warranty), confirms that damaged sale items are refundable, pauses for a lead because the amount is over Rs 5,000, pays exactly once after approval, and tells the customer the money arrives in 5-7 business days and that the warranty offers a free replacement.
 
@@ -102,14 +102,14 @@ pip install -r requirements.txt
 cp .env.example .env                                # pick MODEL, add GROQ_API_KEY if using Groq
 ollama pull qwen3:8b                                # only for local models
 
-streamlit run ui/app.py                             # UI on :8501, runs the agent in the same process
+python ui/app.py                                    # UI on :7860, runs the agent in the same process
 ```
 
 The UI works on its own. Run the API as well only if you want the HTTP endpoints, and point the UI at it with `API_URL`:
 
 ```bash
 uvicorn app.api:api                                 # API on :8000
-API_URL=http://localhost:8000 streamlit run ui/app.py
+API_URL=http://localhost:8000 python ui/app.py
 ```
 
 Command line:
@@ -123,7 +123,7 @@ python -m app.cli approve <ticket_id> --as lead-anita
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 74 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 80 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```
@@ -131,7 +131,7 @@ python -m evals.run              # full golden eval against the configured model
 Docker:
 
 ```bash
-docker compose up --build                 # API on :8000, UI on :8501, as two services
+docker compose up --build                 # API on :8000, UI on :7860, as two services
 docker build -t refundops . && docker run -p 7860:7860 --env-file .env refundops   # everything on one port
 ```
 
@@ -139,22 +139,25 @@ The image's default command (`scripts/start.sh`) runs the API inside the contain
 
 CI (`.github/workflows/ci.yml`):
 - every push runs the unit tests and the retrieval eval, then builds the image and boots it the way a host would
+- pushes to `main` then deploy to the Hugging Face Space (needs an `HF_TOKEN` secret and an `HF_SPACE` variable)
 - the full golden eval on Groq is a manual job, because one run uses most of the free tier's daily token budget, which a live demo shares
 
 ## Deploy
 
-A free public demo fits on Streamlit Community Cloud in embedded mode: no `API_URL`, so the UI runs the ticket service in its own process. Create the app from this repo with `ui/app.py` as the main file and Python 3.13, then add these secrets (TOML format):
+The public demo runs as a Gradio Space on Hugging Face, in embedded mode: no `API_URL`, so the UI runs the ticket service in its own process. CI pushes `main` to the Space after the tests and the Docker check pass, and adds the Space settings (Gradio SDK, `ui/app.py`, Python 3.13) to the top of the Space's copy of this README.
 
-```toml
-GROQ_API_KEY = "..."
-MODEL = "groq:openai/gpt-oss-120b"
-FAST_MODEL = "groq:openai/gpt-oss-20b"
-LEAD_TOKENS = "some-long-random-token:lead-demo"
-DEMO_LEAD_TOKEN = "some-long-random-token"
-RESET_ON_START = "1"
-```
+Set these as Space secrets:
 
-`DEMO_LEAD_TOKEN` pre-fills the lead token in the UI so visitors can try the approval side. `RESET_ON_START` puts the seed data back on every restart. The app redeploys on every push to `main`.
+| Name | Value |
+|---|---|
+| `GROQ_API_KEY` | your Groq key |
+| `MODEL` | `groq:openai/gpt-oss-120b` |
+| `FAST_MODEL` | `groq:openai/gpt-oss-20b` |
+| `LEAD_TOKENS` | `some-long-random-token:lead-demo` |
+| `DEMO_LEAD_TOKEN` | `some-long-random-token` |
+| `RESET_ON_START` | `1` |
+
+`DEMO_LEAD_TOKEN` pre-fills the lead token in the UI so visitors can try the approval side. `RESET_ON_START` puts the seed data back on every restart.
 
 The Docker image runs on any container host with the same variables set as environment variables.
 
@@ -172,7 +175,7 @@ app/
   kg/               order -> brand -> region -> policy graph
   services/         fake order system and payment gateway
   api.py, cli.py    front doors
-ui/app.py           Streamlit customer chat and lead approval queue
+ui/app.py           Gradio customer chat and lead approval queue
 ui/backend.py       talks to the API over HTTP, or runs the service in process
 evals/              golden set, red-team cards, retrieval set, runners
 fixtures/           seed customers and orders

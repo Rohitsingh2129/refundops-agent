@@ -7,4 +7,5 @@ uvicorn app.api:api --host 127.0.0.1 --port 8000 &
 until python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')" 2>/dev/null; do
   sleep 1
 done
-exec streamlit run ui/app.py --server.port "${PORT:-7860}" --server.address 0.0.0.0 --server.headless true
+export GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT="${PORT:-7860}"
+exec python ui/app.py

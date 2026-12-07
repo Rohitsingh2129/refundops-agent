@@ -1,4 +1,4 @@
-"""The in-process backend the UI uses on streamlit cloud has to keep the same rules as the API."""
+"""The in-process backend the UI uses on a hugging face space has to keep the same rules as the API."""
 import pytest
 
 from app import config

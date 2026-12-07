@@ -11,6 +11,6 @@ rank-bm25==0.2.2
 networkx==3.7
 fastapi==0.165.2
 uvicorn==0.55.0
-streamlit==1.68.0
+gradio==6.33.0
 httpx==0.29.0
 pytest==9.2.0
