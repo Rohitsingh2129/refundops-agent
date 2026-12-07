@@ -6,14 +6,13 @@ The lead id from the token is what gets written as approved_by on the refund.
 
     uvicorn app.api:api --reload
 """
-import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app import config, tickets
-from app.service import App, open_app, reset_data
+from app.service import App, lead_for, list_customers, open_app, reset_data
 
 state: dict[str, App] = {}
 
@@ -47,11 +46,10 @@ def customer(x_customer_id: str = Header()) -> str:
 
 
 def lead(authorization: str = Header(default="")) -> str:
-    token = authorization.removeprefix("Bearer ").strip()
-    for known, lead_id in config.LEAD_TOKENS.items():
-        if token and secrets.compare_digest(token, known):
-            return lead_id
-    raise HTTPException(401, "lead token required")
+    lead_id = lead_for(authorization.removeprefix("Bearer ").strip())
+    if lead_id is None:
+        raise HTTPException(401, "lead token required")
+    return lead_id
 
 
 @api.get("/health")
@@ -93,10 +91,7 @@ def decide(ticket_id: str, body: Decision, lead_id: str = Depends(lead), app: Ap
 
 @api.get("/customers")
 def customers(app: App = Depends(get_app)):
-    # demo login screen needs the list. a real app would have proper accounts instead
-    rows = app.conn.execute("SELECT customer_id, name, region FROM customers ORDER BY customer_id").fetchall()
-    orders = app.conn.execute("SELECT order_id, customer_id FROM orders ORDER BY order_id").fetchall()
-    return [{**dict(r), "orders": [o["order_id"] for o in orders if o["customer_id"] == r["customer_id"]]} for r in rows]
+    return list_customers(app.conn)
 
 
 @api.post("/demo/reset")

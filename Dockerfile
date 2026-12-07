@@ -22,6 +22,6 @@ RUN python -c "from app.rag.retrieve import get_embedder; get_embedder()"
 RUN useradd --create-home --uid 1000 app && mkdir -p /data && chown -R app /data /opt/models
 USER app
 
-# default is the whole app on one port (what hugging face spaces wants). compose runs api and ui separately
+# default is the whole app on one port, for single port hosts. compose runs api and ui separately
 EXPOSE 7860
 CMD ["sh", "scripts/start.sh"]
