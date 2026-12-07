@@ -103,6 +103,18 @@ def test_ineligible_order_ends_before_agent_can_try_a_refund(conn, make):
     assert refunds(conn, "T6") == []
 
 
+def test_refund_tool_only_offered_after_an_eligible_lookup(conn, make):
+    text = "Your refund of Rs 1499 has been issued. It reaches your original payment method in 5-7 business days."
+    g, model = make(full_run(4472, 1499), damaged(4472), text)
+    start_ticket(g, conn, "C001", "lid snapped, order 4472", ["photo.jpg"], ticket_id="T9", trace_dir=None)
+    assert "issue_refund" not in model.offered[0]  # nothing looked up yet
+    assert "issue_refund" in model.offered[-1]
+
+    g, model = make(full_run(4473, 3999), damaged(4473), "Past the 30 day window, sorry.")
+    start_ticket(g, conn, "C003", "air fryer broke, order 4473", ["photo.jpg"], ticket_id="T10", trace_dir=None)
+    assert all("issue_refund" not in names for names in model.offered)
+
+
 def test_checker_blocks_a_lying_reply_and_falls_back(conn, make):
     # the reply claims a refund on a denied order. both drafts fail, the safe template goes out instead
     g, _ = make(full_run(4473, 3999), damaged(4473), "Your refund has been issued, here's a coupon too.")

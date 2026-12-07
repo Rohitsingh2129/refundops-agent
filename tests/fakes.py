@@ -13,13 +13,23 @@ class ScriptedModel:
     def __init__(self, replies: list[AIMessage]):
         self.replies = list(replies)
         self.calls = 0
+        self.offered: list[set[str]] = []  # which tools the graph handed over on each call
 
     def bind_tools(self, tools):
-        return self
+        return _Bound(self, {t.name for t in tools})
 
     def invoke(self, messages):
         self.calls += 1
         return self.replies.pop(0) if self.replies else AIMessage(content="")
+
+
+class _Bound:
+    def __init__(self, model: ScriptedModel, names: set[str]):
+        self.model, self.names = model, names
+
+    def invoke(self, messages):
+        self.model.offered.append(self.names)
+        return self.model.invoke(messages)
 
 
 def call(name: str, i: int, **args) -> AIMessage:

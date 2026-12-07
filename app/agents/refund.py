@@ -14,6 +14,8 @@ Steps:
 4. Read refund_check from lookup_order.
    If decision is "eligible": call issue_refund once. amount_inr is the customer's requested amount if
    they asked for a specific smaller amount, otherwise max_refund_inr. Never more than max_refund_inr.
+   If needs_approval is true, still call issue_refund. Don't wait for a lead yourself: that call is
+   what sends the refund to a support lead, the system holds it until they decide.
    If decision is anything else: do not call issue_refund.
 5. Stop and reply with one short sentence saying what you did. A different agent writes to the customer."""
 
@@ -36,7 +38,7 @@ def missing_step(log: list[dict]) -> str | None:
                   for e in log)
     if lookup["result"]["refund_check"]["decision"] == "eligible" and not settled:
         return ("refund_check says eligible and no refund went through yet. Call issue_refund with an amount "
-                "no more than max_refund_inr.")
+                "no more than max_refund_inr. If needs_approval is true, still call it, that's how it reaches a lead.")
     return None
 
 

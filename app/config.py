@@ -20,6 +20,7 @@ POLICY_DIR = ROOT / "knowledge" / "policies"
 # local dev uses ollama, the deployed app sets MODEL to a hosted one (groq)
 MODEL = os.getenv("MODEL", "ollama:qwen3:8b")
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "6"))
+REASONING_EFFORT = os.getenv("REASONING_EFFORT", "low")
 
 # "token:lead_id" pairs, comma separated. the dev default is only for my laptop, the server sets its own
 LEAD_TOKENS = dict(pair.split(":", 1) for pair in os.getenv("LEAD_TOKENS", "dev-lead-token:lead-dev").split(",") if pair)
