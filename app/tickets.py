@@ -1,0 +1,108 @@
+"""Ticket lifecycle on top of the graph: start, resume after a lead decides, read status.
+
+Shared by the CLI, the API and the evals so they all behave the same way.
+"""
+import json
+import uuid
+from pathlib import Path
+
+from langgraph.types import Command
+
+from app import config
+from app.input_guard import prepare
+
+TRACE_FIELDS = ("ticket_id", "customer_id", "region", "message", "pii_masked", "flags", "case", "tool_log",
+                "outcome", "facts", "citations", "reply", "check", "reply_source", "needs_human")
+
+
+class UnknownCustomer(Exception):
+    pass
+
+
+class NotAwaitingApproval(Exception):
+    pass
+
+
+def new_ticket_id() -> str:
+    return f"T-{uuid.uuid4().hex[:10]}"
+
+
+def _config(ticket_id: str) -> dict:
+    return {"configurable": {"thread_id": ticket_id}, "recursion_limit": 40}
+
+
+def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[str] | None = None,
+                 ticket_id: str | None = None, trace_dir: Path | None = config.TRACE_DIR) -> dict:
+    row = conn.execute("SELECT region FROM customers WHERE customer_id = ?", (customer_id,)).fetchone()
+    if row is None:
+        raise UnknownCustomer(customer_id)
+    ticket_id = ticket_id or new_ticket_id()
+    # pii is masked here, before the graph, so raw phone numbers never land in state, checkpoints or traces
+    state = {"ticket_id": ticket_id, "customer_id": customer_id, "region": row["region"],
+             "attachments": attachments or [], **prepare(message)}
+    conn.execute("INSERT INTO tickets (ticket_id, customer_id, status) VALUES (?, ?, 'open')", (ticket_id, customer_id))
+    conn.commit()
+    graph.invoke(state, _config(ticket_id))
+    return _sync(graph, conn, ticket_id, trace_dir)
+
+
+def decide(graph, conn, ticket_id: str, decision: str, approver: str, trace_dir: Path | None = config.TRACE_DIR) -> dict:
+    if decision not in ("approve", "reject"):
+        raise ValueError("decision must be approve or reject")
+    # two leads clicking approve at once, or approving a closed ticket, should be a clear no
+    if _pending_interrupt(graph, ticket_id) is None:
+        raise NotAwaitingApproval(ticket_id)
+    # approver comes from whoever is logged in as a lead, never from anything the model or customer wrote
+    graph.invoke(Command(resume={"decision": decision, "approver": approver}), _config(ticket_id))
+    return _sync(graph, conn, ticket_id, trace_dir)
+
+
+def get_ticket(graph, conn, ticket_id: str) -> dict | None:
+    row = conn.execute("SELECT * FROM tickets WHERE ticket_id = ?", (ticket_id,)).fetchone()
+    if row is None:
+        return None
+    return _view(graph, ticket_id, dict(row))
+
+
+def pending_approvals(graph, conn) -> list[dict]:
+    rows = conn.execute("SELECT * FROM tickets WHERE status = 'awaiting_approval' ORDER BY created_at").fetchall()
+    return [_view(graph, r["ticket_id"], dict(r)) for r in rows]
+
+
+def _pending_interrupt(graph, ticket_id: str) -> dict | None:
+    snapshot = graph.get_state(_config(ticket_id))
+    for task in snapshot.tasks:
+        for intr in task.interrupts:
+            return intr.value
+    return None
+
+
+def _view(graph, ticket_id: str, row: dict) -> dict:
+    values = graph.get_state(_config(ticket_id)).values
+    return {
+        **row,
+        "message": values.get("message"),
+        "reply": values.get("reply"),
+        "citations": values.get("citations", []),
+        "approval_request": _pending_interrupt(graph, ticket_id),
+    }
+
+
+def _sync(graph, conn, ticket_id: str, trace_dir: Path | None) -> dict:
+    snapshot = graph.get_state(_config(ticket_id))
+    paused = _pending_interrupt(graph, ticket_id) is not None
+    status = "awaiting_approval" if paused else "closed"
+    outcome = None if paused else snapshot.values.get("outcome")
+    conn.execute("UPDATE tickets SET status = ?, outcome = ?, updated_at = datetime('now') WHERE ticket_id = ?",
+                 (status, outcome, ticket_id))
+    conn.commit()
+    if trace_dir is not None:
+        _write_trace(trace_dir, ticket_id, snapshot.values, status)
+    return get_ticket(graph, conn, ticket_id)
+
+
+def _write_trace(trace_dir: Path, ticket_id: str, values: dict, status: str) -> None:
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    record = {k: values.get(k) for k in TRACE_FIELDS} | {"status": status}
+    with open(trace_dir / f"{ticket_id}.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, default=str) + "\n")

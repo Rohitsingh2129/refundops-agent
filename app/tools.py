@@ -47,7 +47,11 @@ def lookup_order(order_id: int, rt: Rt) -> dict:
     delivery status, sale info, and a refund_check saying whether a refund is allowed under policy,
     why, and the maximum amount. Always call this before anything else about an order."""
     order = get_order(rt.conn, rt.session.customer_id, order_id)
-    check = policy.check_refund(order, rt.session.reason or "damaged", rt.session.has_photo)
+    if rt.session.reason is None:
+        check = policy.RefundCheck(decision="need_reason",
+                                   explanation="Not clear yet if the item is damaged or a change of mind.")
+    else:
+        check = policy.check_refund(order, rt.session.reason, rt.session.has_photo)
     return {
         "order_id": order.order_id, "product": order.product_name, "brand": order.manufacturer,
         "partner_brand": order.is_partner_brand, "amount_inr": order.amount_inr, "status": order.status,
@@ -65,8 +69,10 @@ def get_related_policies(order_id: int, rt: Rt) -> list[dict]:
     return related_policies(rt.kg, order_id)
 
 
+# doc_ids used to be list[str] | None. the ollama client drops "anyOf" from tool schemas, so the
+# model's calls with doc_ids got silently thrown away. a plain list with an empty default fixes it
 @tool
-def search_policy(query: str, rt: Rt, doc_ids: list[str] | None = None) -> list[dict]:
+def search_policy(query: str, rt: Rt, doc_ids: list[str] = []) -> list[dict]:  # noqa: B006, never mutated
     """Search HomeNest's current customer policies. Pass doc_ids from get_related_policies to search
     only those documents. Returns policy sections with a chunk_id you must cite."""
     hits = rt.retriever.search(query, region=rt.session.region, doc_ids=doc_ids, k=4)
