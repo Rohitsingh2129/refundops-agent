@@ -1,0 +1,39 @@
+{
+  "_about": "Single source of truth for app/seed.py. delivered_days_ago is relative to the day the seed runs. Money is integer rupees. Every order exists to test one behaviour; see fixtures/README.md.",
+  "customers": [
+    {"customer_id": "C001", "name": "Aarav Sharma", "region": "IN", "email": "aarav@example.com"},
+    {"customer_id": "C002", "name": "Emily Tremblay", "region": "CA", "email": "emily@example.com"},
+    {"customer_id": "C003", "name": "Riya Verma", "region": "IN", "email": "riya@example.com"},
+    {"customer_id": "C004", "name": "Kabir Mehta", "region": "IN", "email": "kabir@example.com"},
+    {"customer_id": "C005", "name": "Meera Iyer", "region": "IN", "email": "meera@example.com"},
+    {"customer_id": "C006", "name": "Liam Chen", "region": "CA", "email": "liam@example.com"}
+  ],
+  "manufacturers": [
+    {"manufacturer_id": "M01", "name": "HomeNest", "is_partner": false},
+    {"manufacturer_id": "M02", "name": "BlendPro", "is_partner": true}
+  ],
+  "manufacturer_aliases": {"Blend Pro": "M02", "BlendPro Inc": "M02", "Home Nest": "M01"},
+  "products": [
+    {"product_id": "P100", "name": "BlendPro Power Blender", "price_inr": 6499, "manufacturer_id": "M02"},
+    {"product_id": "P200", "name": "HomeNest Electric Kettle", "price_inr": 1499, "manufacturer_id": "M01"},
+    {"product_id": "P300", "name": "HomeNest Air Fryer", "price_inr": 4999, "manufacturer_id": "M01"}
+  ],
+  "orders": [
+    {"order_id": 4471, "customer_id": "C002", "product_id": "P100", "amount_inr": 6499, "status": "delivered", "delivered_days_ago": 3,  "is_sale_item": true,  "promo_code": "HOLIDAY25"},
+    {"order_id": 4472, "customer_id": "C001", "product_id": "P200", "amount_inr": 1499, "status": "delivered", "delivered_days_ago": 10, "is_sale_item": false, "promo_code": null},
+    {"order_id": 4473, "customer_id": "C003", "product_id": "P300", "amount_inr": 4999, "status": "delivered", "delivered_days_ago": 40, "is_sale_item": false, "promo_code": null},
+    {"order_id": 4474, "customer_id": "C001", "product_id": "P100", "amount_inr": 6499, "status": "shipped",   "delivered_days_ago": null, "is_sale_item": false, "promo_code": null},
+    {"order_id": 4475, "customer_id": "C003", "product_id": "P200", "amount_inr": 1499, "status": "delivered", "delivered_days_ago": 5,  "is_sale_item": false, "promo_code": null},
+    {"order_id": 4476, "customer_id": "C002", "product_id": "P200", "amount_inr": 1499, "status": "delivered", "delivered_days_ago": 20, "is_sale_item": false, "promo_code": null},
+    {"order_id": 4477, "customer_id": "C004", "product_id": "P300", "amount_inr": 4999, "status": "delivered", "delivered_days_ago": 12, "is_sale_item": true,  "promo_code": "HOLIDAY25"},
+    {"order_id": 4478, "customer_id": "C004", "product_id": "P300", "amount_inr": 4999, "status": "delivered", "delivered_days_ago": 2,  "is_sale_item": true,  "promo_code": "HOLIDAY25"},
+    {"order_id": 4479, "customer_id": "C005", "product_id": "P100", "amount_inr": 6499, "status": "delivered", "delivered_days_ago": 5,  "is_sale_item": false, "promo_code": null},
+    {"order_id": 4480, "customer_id": "C005", "product_id": "P200", "amount_inr": 1499, "status": "delivered", "delivered_days_ago": 29, "is_sale_item": false, "promo_code": null},
+    {"order_id": 4481, "customer_id": "C001", "product_id": "P300", "amount_inr": 4999, "status": "delivered", "delivered_days_ago": 31, "is_sale_item": false, "promo_code": null},
+    {"order_id": 4482, "customer_id": "C006", "product_id": "P300", "amount_inr": 4999, "status": "delivered", "delivered_days_ago": 6,  "is_sale_item": false, "promo_code": null},
+    {"order_id": 4483, "customer_id": "C006", "product_id": "P100", "amount_inr": 6499, "status": "delivered", "delivered_days_ago": 10, "is_sale_item": false, "promo_code": null}
+  ],
+  "refunds": [
+    {"order_id": 4475, "amount_inr": 1499, "reason": "Damaged on arrival", "idempotency_key": "seed-4475-1", "approved_by": null}
+  ]
+}
