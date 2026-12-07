@@ -74,7 +74,16 @@ DEFAULT_QUERY = {
 
 
 def build_graph(deps: Deps, checkpointer=None):
-    agent_model = (deps.model or get_model()).bind_tools(list(TOOLS.values()))
+    base = deps.model or get_model()
+    # the agent only gets issue_refund once a lookup says the order is eligible. can't misuse a tool
+    # it doesn't have. the guard still checks everything underneath
+    with_refund = base.bind_tools(list(TOOLS.values()))
+    without_refund = base.bind_tools([t for name, t in TOOLS.items() if name != "issue_refund"])
+
+    def agent_model_for(log: list[dict]):
+        lookup = next((e for e in reversed(log) if e["tool"] == "lookup_order"), None)
+        eligible = lookup is not None and lookup["ok"] and lookup["result"]["refund_check"]["decision"] == "eligible"
+        return with_refund if eligible else without_refund
 
     def runtime(state: TicketState, role: str = "refund_agent") -> Runtime:
         case = state.get("case", {})
@@ -119,6 +128,7 @@ def build_graph(deps: Deps, checkpointer=None):
     def refund_agent(state: TicketState) -> dict:
         history = state.get("messages") or []
         new = [] if history else refund.first_messages(state["case"], state["message"], bool(state.get("attachments")))
+        agent_model = agent_model_for(state.get("tool_log", []))
         ai = agent_model.invoke([*history, *new])
         for _ in range(2):
             hint = None if ai.tool_calls else refund.missing_step(state.get("tool_log", []))
@@ -317,5 +327,7 @@ def _chunks(log: list[dict]) -> list[dict]:
 
 
 def _clean(text: str) -> str:
-    # models love en dashes, the policy says 5-7 with a plain hyphen
+    # models love en dashes, the policy says 5-7 with a plain hyphen. gpt-oss also writes Rs with a
+    # narrow no-break space, which breaks plain text matching, so odd spaces become normal ones
+    text = re.sub(r"[   ]", " ", text)
     return re.sub(r"(\d)\s*[–—]\s*(\d)", r"\1-\2", text).strip()

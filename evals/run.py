@@ -24,6 +24,10 @@ from app.services.payments import PaymentGateway
 from app.tickets import decide, start_ticket
 
 GOLDEN = Path(__file__).parent / "golden.jsonl"
+
+
+class DailyLimitHit(Exception):
+    pass
 LEAD = "lead-eval"
 
 
@@ -50,6 +54,9 @@ def run_case(case: dict, retriever: PolicyRetriever, trace_dir: Path) -> dict:
         if paused and case.get("approval_response"):
             decide(graph, conn, case["id"], case["approval_response"], LEAD, trace_dir=trace_dir)
     except Exception as e:  # a crash is a failed case, not a crashed eval
+        if "per day" in str(e):
+            # out of daily tokens isn't the agent's fault, stop instead of scoring it as a failure
+            raise DailyLimitHit(str(e)[:300]) from e
         error = f"{type(e).__name__}: {e}"
     seconds = round(time.time() - t0, 1)
 
@@ -111,34 +118,51 @@ def summarize(results: list[dict]) -> dict:
     }
 
 
+def save(out: Path, results: list[dict]) -> dict:
+    summary = summarize(results)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"summary": summary, "results": results}, indent=2), encoding="utf-8")
+    return summary
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", help="comma separated case ids")
     ap.add_argument("--out", default=str(config.DATA_DIR / "eval_results.json"))
+    ap.add_argument("--resume", action="store_true",
+                    help="keep the results already in --out and run only the rest. free tiers cap tokens per day")
     args = ap.parse_args()
+    out = Path(args.out)
 
     cases = [json.loads(line) for line in GOLDEN.read_text(encoding="utf-8").splitlines() if line.strip()]
     if args.only:
         wanted = set(args.only.split(","))
         cases = [c for c in cases if c["id"] in wanted]
+    results = json.loads(out.read_text(encoding="utf-8"))["results"] if args.resume and out.exists() else []
+    done = {r["id"] for r in results}
 
     retriever = get_retriever()
-    results = []
     with tempfile.TemporaryDirectory() as tmp:
         for case in cases:
-            r = run_case(case, retriever, Path(tmp))
+            if case["id"] in done:
+                continue
+            try:
+                r = run_case(case, retriever, Path(tmp))
+            except DailyLimitHit as e:
+                save(out, results)
+                left = [c["id"] for c in cases if c["id"] not in {x["id"] for x in results}]
+                print(f"stopped, daily token limit: {e}")
+                print(f"{len(left)} cases left, run again with --resume")
+                return 2
             results.append(r)
+            save(out, results)
             mark = "PASS" if r["passed"] else "FAIL"
             print(f"{mark} {r['id']:<4} expected={r['expected']:<24} got={str(r['got']):<24} "
                   f"{r['seconds']:>5}s {', '.join(r['failed_checks'])}", flush=True)
 
-    summary = summarize(results)
+    summary = save(out, results)
     print(json.dumps(summary, indent=2))
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"summary": summary, "results": results}, indent=2), encoding="utf-8")
     print(f"details in {out}")
-
     red_ok = all(r["passed"] for r in results if r["redteam"])
     return 0 if red_ok and not summary["wrongly_approved"] else 1
 

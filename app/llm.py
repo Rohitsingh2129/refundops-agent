@@ -17,6 +17,11 @@ def get_model(name: str | None = None) -> BaseChatModel:
     if name.startswith("ollama:"):
         # qwen3 thinks out loud by default, way slower and we don't need it here
         kwargs["reasoning"] = False
+    if name.startswith("groq:"):
+        # free tier is 8k tokens a minute and the thinking tokens count too, so keep it low.
+        # on a 429 the client waits and retries, slow beats failed
+        kwargs["reasoning_effort"] = config.REASONING_EFFORT
+        kwargs["max_retries"] = 6
     return init_chat_model(name, **kwargs)
 
 
