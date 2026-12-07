@@ -1,0 +1,21 @@
+# Python environment and caches
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets and local config (commit .env.example instead)
+.env
+.env.*
+!.env.example
+
+# Local data the app generates (SQLite DB, checkpoints, vector store)
+*.db
+*.sqlite
+*.sqlite3
+chroma/
+
+# Editor / OS clutter
+.vscode/
+Thumbs.db
+data/
