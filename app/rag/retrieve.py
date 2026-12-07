@@ -22,7 +22,7 @@ class FastEmbedder(Embeddings):
     """Small local embedding model on CPU (onnx), so no API key and no GPU needed when deployed."""
 
     def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5"):
-        cache = Path(config.DATA_DIR) / "models"
+        cache = Path(config.MODEL_CACHE)
         cache.mkdir(parents=True, exist_ok=True)
         self.model = TextEmbedding(model_name=model_name, cache_dir=str(cache))
 
