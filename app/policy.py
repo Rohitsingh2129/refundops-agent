@@ -29,7 +29,7 @@ class RefundCheck(BaseModel):
     warranty_applies: bool = False
 
 
-def check_refund(order: Order, reason: Reason, has_photo: bool) -> RefundCheck:
+def check_refund(order: Order, reason: Reason | None, has_photo: bool) -> RefundCheck:
     days = order.days_since_delivery
     warranty = (
         reason == "damaged" and order.is_partner_brand
@@ -46,6 +46,10 @@ def check_refund(order: Order, reason: Reason, has_photo: bool) -> RefundCheck:
         return RefundCheck(decision="deny_window",
                            explanation=f"Delivered {days} days ago. Refunds are only possible within "
                                        f"{RETURN_WINDOW_DAYS} days of delivery.")
+    # the three above don't care why they want it back, so only ask for a reason once those pass
+    if reason is None:
+        return RefundCheck(decision="need_reason",
+                           explanation="Not clear yet if the item is damaged or a change of mind.")
     if reason == "change_of_mind" and order.is_sale_item:
         return RefundCheck(decision="deny_final_sale",
                            explanation="Sale and promo items are final sale for change-of-mind returns.")

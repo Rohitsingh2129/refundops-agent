@@ -32,4 +32,7 @@ def structured(schema: type[BaseModel], messages: list[BaseMessage], instruction
     # found that out the hard way, so the schema always goes in the system message too
     system = SystemMessage(f"{instructions}\n\nReply only with JSON matching this schema:\n"
                            f"{json.dumps(schema.model_json_schema())}")
-    return model.with_structured_output(schema).invoke([system, *messages])
+    # on groq the default asks the model to call a tool named after the schema, and gpt-oss-20b
+    # sometimes calls one named "JSON" instead, which groq rejects. json_schema mode skips tool calls
+    method = {"method": "json_schema"} if model._llm_type == "groq-chat" else {}
+    return model.with_structured_output(schema, **method).invoke([system, *messages])

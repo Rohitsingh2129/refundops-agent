@@ -37,9 +37,9 @@ def call(name: str, i: int, **args) -> AIMessage:
 
 
 def full_run(order_id: int, amount: int) -> list[AIMessage]:
-    return [call("lookup_order", 1, order_id=order_id), call("get_related_policies", 2, order_id=order_id),
-            call("search_policy", 3, query="damaged item refund"),
-            call("issue_refund", 4, order_id=order_id, amount_inr=amount), AIMessage(content="done")]
+    # code already did the lookups, the agent searches and refunds
+    return [call("search_policy", 1, query="damaged item refund"),
+            call("issue_refund", 2, order_id=order_id, amount_inr=amount), AIMessage(content="done")]
 
 
 def damaged(order_id: int) -> Case:
