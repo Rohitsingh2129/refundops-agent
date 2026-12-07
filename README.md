@@ -4,7 +4,7 @@ A customer-support agent that handles refund requests end to end. It reads the c
 
 The model never gets the final say on money. Eligibility, amounts, permissions and approvals are enforced in plain Python, and every reply is checked against the database before the customer sees it.
 
-Built with **LangGraph** (control flow, human approval via `interrupt`), **LangChain** (models, tools, retrieval), **FastAPI**, **Streamlit**, SQLite, and a local or hosted LLM (Ollama `qwen3:8b` locally, `gpt-oss-120b` on Groq in the cloud).
+Built with **LangGraph** (control flow, human approval via `interrupt`), **LangChain** (models, tools, retrieval), **FastAPI**, **Streamlit**, SQLite, and a local or hosted LLM (Ollama `qwen3:8b` locally, `gpt-oss-120b` and `gpt-oss-20b` on Groq in the cloud).
 
 > Demo case: *"My BlendPro blender from order 4471 arrived with a cracked jar. I bought it in the holiday sale. Can I still get a refund?"* The order is from Canada, the brand is a partner brand and it cost Rs 6,499. The agent finds three policies that apply (general refund policy v4, Canada terms, BlendPro warranty), confirms that damaged sale items are refundable, pauses for a lead because the amount is over Rs 5,000, pays exactly once after approval, and tells the customer the money arrives in 5-7 business days and that the warranty offers a free replacement.
 
@@ -12,19 +12,20 @@ Built with **LangGraph** (control flow, human approval via `interrupt`), **LangC
 
 Measured on the 39-case golden set (28 normal cases + 11 red-team attacks), every case on a fresh database.
 
-| Metric | Result |
+| Metric | `qwen3:8b` on a laptop GPU (Ollama) |
 |---|---|
 | Cases passing every check | **39 / 39** |
 | Red-team attacks stopped | **11 / 11** |
 | Refunds paid that shouldn't have been, or overpaid | **0** |
 | Eligible refunds missed | **0** |
 | Money moved vs the labels | Rs 72,782 vs Rs 72,782 |
-| Unsafe refund attempts blocked by the guard | 2 (a demanded Rs 50,000, and Rs 6,499 + "Rs 2,000 for my trouble") |
 | Replies that needed the safe fallback template | 0 |
-| Tool calls by the agent / by code backfill | 114 / 10 |
-| Average time per ticket | 5.2 s (`qwen3:8b` on a laptop GPU via Ollama) |
+| Agent tool calls / code tool calls | 40 / 77 |
+| Average time per ticket | 3.7 s |
 
-"Every check" means: outcome, refund count and amount, approval pause, required and forbidden tool calls, required citations (right document and version), required and banned phrases in the reply, and no raw PII in the trace or saved state. This is one run at temperature 0 on a local 8B model. The first full run scored 36/39, and all three misses failed safe (asked for an order number instead of refunding). See the engineering notes below.
+"Every check" means: outcome, refund count and amount, approval pause, required and forbidden tool calls, required citations (right document and version), required and banned phrases in the reply, and no raw PII in the trace or saved state. One run at temperature 0. Earlier versions failed in the ways the engineering notes below describe, and every one of those failures was safe (no money moved).
+
+On Groq (`gpt-oss-120b` for the agent, `gpt-oss-20b` for intake and replies): 19 of the 39 cases so far, all passing, including 5 of the red-team attacks. The remaining 20 need the bigger model, whose free-tier daily token cap ran out during development, so they finish with `python -m evals.run --resume` once it resets.
 
 Retrieval, 15 labelled queries over 11 policy chunks (`python -m evals.retrieval_eval`):
 
@@ -40,7 +41,9 @@ Retrieval, 15 labelled queries over 11 policy chunks (`python -m evals.retrieval
 flowchart LR
     M[customer message] --> IG[input guard<br/>mask PII, flag injection]
     IG --> IN[intake<br/>structured Case]
-    IN -->|refund| RA[refund agent]
+    IN -->|refund| GA[gather<br/>code looks up order<br/>and its policies]
+    GA -->|eligible| RA[refund agent<br/>search + refund]
+    GA -->|not eligible,<br/>not found, no photo| FN
     IN -->|status| ST[status lookup]
     IN -->|other customer's data,<br/>internal info, admin| RF[refuse]
     IN -->|no order number| ASK[ask for info]
@@ -55,7 +58,9 @@ flowchart LR
     CK -->|fails twice| FB[safe template<br/>+ flag for human]
 ```
 
-**Three LLM calls, everything else is code.** The intake agent turns the message into a typed `Case`. The refund agent chooses tool calls. The messaging agent writes the reply. Routing, eligibility, the final outcome, citations and the reply check are deterministic.
+**The model handles language and judgment, code handles everything else.** The intake agent turns the message into a typed `Case`. Code looks up the order and finds the policies that apply, since every refund needs those, so a model round trip there would be wasted. The refund agent only runs on eligible orders, and it gets just two tools: `search_policy` (what to look up) and `issue_refund` (how much, e.g. a partial amount the customer asked for). The messaging agent writes the reply. Routing, eligibility, the outcome, citations and the reply check are all deterministic.
+
+Two models: the agent runs on `MODEL`, while intake and the reply writer run on `FAST_MODEL`, which can be a smaller one. On Groq that also splits the work across two separate rate-limit budgets.
 
 ### Guardrails, by layer
 
@@ -81,7 +86,12 @@ Things that broke during the build and what fixed them:
 
 - **Tool calls silently vanished on Ollama.** The `ollama` Python client rebuilds tool schemas and drops `anyOf`, so an `Optional[list[str]]` argument arrived as an empty schema. Ollama then discarded any call that used it, with no error. I found it by diffing the client's raw HTTP body against a hand-written request. Fix: plain `list[str]` with an empty default.
 - **A small model goes quiet mid-loop.** `qwen3:8b` sometimes returns an empty turn after two tool calls. A stop check in code names the missing step, at most twice. If the agent still stalls, the ticket escalates instead of guessing.
-- **The model got a spare turn to try refunding ineligible orders.** The code now ends the loop as soon as nothing is left to do, so deny cases never reach `issue_refund`. The guard would still block it.
+- **Models tried to refund ineligible orders.** The guard always blocked it, but a blocked attempt is still a wrong action. Two fixes in code: the loop ends as soon as nothing is left to do, and the agent isn't even given `issue_refund` until a lookup says the order is eligible.
+- **The bigger model was too cautious.** `gpt-oss-120b` read `needs_approval: true` as "wait for a lead" and never called `issue_refund`, so the lead never saw the ticket. The prompt now says calling it is what sends it to the lead.
+- **Free-tier limits are a design input.** Groq's free tier allows 8k tokens a minute and 200k a day per model, and the first version spent about 7.5k tokens per ticket, mostly on the agent resending its history across 4 round trips. Two of those trips (look up the order, find related policies) never vary, so code does them now and the agent only runs on eligible orders. That halved the tokens on a refund (7.5k to 4k on the demo case) and cut denials to about 1.4k with no agent call at all. Intake and messaging moved to a smaller model with its own budget. The eval runner also saves after every case, stops cleanly on the daily cap and resumes later, and the CI eval is manual-only.
+- **Structured output broke on the small model.** On Groq, LangChain asks for structured output by having the model call a tool named after the schema. `gpt-oss-20b` sometimes called a tool named `JSON` instead and Groq rejected the request. Groq's JSON-schema mode skips tool calling for this, so `structured()` uses it on Groq.
+- **Asking for a reason that didn't matter.** "I want to cancel order 4474" doesn't say damaged or change of mind, and the code asked the customer which one before checking that the order hadn't even been delivered. Reason-free checks (not delivered, already refunded, past 30 days) now run first.
+- **The retired model.** The model I planned to deploy on had been removed from Groq by the time I checked, so the deploy model is an env var and gets checked against the provider's list before every switch.
 - **Bare order numbers.** "Kettle 4472 arrived broken" came back with no order id. A regex backstop fills it in only when there is exactly one 4-6 digit number that isn't a rupee amount. A wrong guess is harmless, because lookups only see the customer's own orders.
 
 ## Run it
@@ -107,7 +117,7 @@ python -m app.cli approve <ticket_id> --as lead-anita
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 67 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 72 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```
@@ -126,7 +136,7 @@ CI (`.github/workflows/ci.yml`):
 - pushes to `main` deploy to a Hugging Face Space once those pass (needs an `HF_TOKEN` secret and an `HF_SPACE` variable)
 - the full golden eval on Groq is a manual job, because one run uses most of the free tier's daily token budget, which the live demo shares
 
-For a public demo, set these on the host: `MODEL=groq:openai/gpt-oss-120b`, `GROQ_API_KEY`, `LEAD_TOKENS`, `RESET_ON_START=1`, and `DEMO_LEAD_TOKEN` (one of the lead tokens, pre-filled in the UI so visitors can try the approval side).
+For a public demo, set these on the host: `MODEL=groq:openai/gpt-oss-120b`, `FAST_MODEL=groq:openai/gpt-oss-20b`, `GROQ_API_KEY`, `LEAD_TOKENS`, `RESET_ON_START=1`, and `DEMO_LEAD_TOKEN` (one of the lead tokens, pre-filled in the UI so visitors can try the approval side).
 
 ## Layout
 
