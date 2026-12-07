@@ -80,6 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MODEL: groq:openai/gpt-oss-120b
+      FAST_MODEL: groq:openai/gpt-oss-20b
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       MODEL_CACHE: ${{ github.workspace }}/.models
     steps:
