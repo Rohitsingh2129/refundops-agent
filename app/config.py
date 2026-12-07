@@ -19,6 +19,9 @@ POLICY_DIR = ROOT / "knowledge" / "policies"
 
 # local dev uses ollama, the deployed app sets MODEL to a hosted one (groq)
 MODEL = os.getenv("MODEL", "ollama:qwen3:8b")
+# intake and the reply writer are easier jobs, so they can run on a smaller model. on groq each
+# model has its own rate limit, so this also splits the load across two budgets
+FAST_MODEL = os.getenv("FAST_MODEL", MODEL)
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "6"))
 REASONING_EFFORT = os.getenv("REASONING_EFFORT", "low")
 

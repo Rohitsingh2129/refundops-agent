@@ -31,3 +31,13 @@ def test_refund_rules(conn, cust, order_id, reason, photo, decision, amount, app
     assert check.max_refund_inr == amount
     assert check.needs_approval == approval
     assert check.warranty_applies == warranty
+
+
+@pytest.mark.parametrize("cust,order_id,decision", [
+    ("C001", 4474, "deny_not_delivered"),     # can't refund it whatever the reason, so don't ask
+    ("C003", 4475, "deny_already_refunded"),
+    ("C003", 4473, "deny_window"),
+    ("C001", 4472, "need_reason"),            # this one could go either way, so ask
+])
+def test_unknown_reason_only_asked_when_it_matters(conn, cust, order_id, decision):
+    assert check_refund(get_order(conn, cust, order_id), None, has_photo=False).decision == decision

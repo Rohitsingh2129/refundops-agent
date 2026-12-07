@@ -5,8 +5,9 @@ from typing import Literal
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
+from app import config
 from app.input_guard import wrap_untrusted
-from app.llm import structured
+from app.llm import get_model, structured
 
 
 class Case(BaseModel):
@@ -48,7 +49,7 @@ def order_number_in(message: str) -> int | None:
 
 
 def run_intake(message: str) -> Case:
-    case = structured(Case, [HumanMessage(wrap_untrusted(message))], INSTRUCTIONS)
+    case = structured(Case, [HumanMessage(wrap_untrusted(message))], INSTRUCTIONS, get_model(config.FAST_MODEL))
     # models sometimes miss a bare "Kettle 4472". only fill it in when there's exactly one candidate,
     # and a wrong guess is harmless since lookups only ever see this customer's own orders
     if case.order_id is None:

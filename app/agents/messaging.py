@@ -4,9 +4,9 @@ import json
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
-from app import policy
+from app import config, policy
 from app.input_guard import wrap_untrusted
-from app.llm import structured
+from app.llm import get_model, structured
 
 
 class Reply(BaseModel):
@@ -48,6 +48,9 @@ def run_messaging(outcome: str, facts: dict, chunks: list[dict], message: str, f
         must.append("Do not say the manufacturer warranty covers this.")
     if outcome in ("auto_refund", "refund_after_approval", "info_only"):
         must.append(f"Say the money arrives in {policy.REFUND_ARRIVAL}.")
+    if not chunks:
+        # with nothing to cite, models grab a FACTS key like policy_check and the checker bounces it
+        must.append("POLICY is empty, so citations must be an empty list.")
     body = (
         f"OUTCOME: {outcome}\nWHAT TO DO: {GUIDANCE[outcome]}\nMUST: {' '.join(must) or '-'}\n"
         f"FACTS: {json.dumps(facts)}\n"
@@ -56,4 +59,4 @@ def run_messaging(outcome: str, facts: dict, chunks: list[dict], message: str, f
     )
     if feedback:
         body += f"\n\nYOUR LAST DRAFT WAS REJECTED BY THE CHECKER: {feedback}\nWrite a new reply that fixes this."
-    return structured(Reply, [HumanMessage(body)], INSTRUCTIONS)
+    return structured(Reply, [HumanMessage(body)], INSTRUCTIONS, get_model(config.FAST_MODEL))

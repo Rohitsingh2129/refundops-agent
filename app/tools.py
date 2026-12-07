@@ -47,11 +47,7 @@ def lookup_order(order_id: int, rt: Rt) -> dict:
     delivery status, sale info, and a refund_check saying whether a refund is allowed under policy,
     why, and the maximum amount. Always call this before anything else about an order."""
     order = get_order(rt.conn, rt.session.customer_id, order_id)
-    if rt.session.reason is None:
-        check = policy.RefundCheck(decision="need_reason",
-                                   explanation="Not clear yet if the item is damaged or a change of mind.")
-    else:
-        check = policy.check_refund(order, rt.session.reason, rt.session.has_photo)
+    check = policy.check_refund(order, rt.session.reason, rt.session.has_photo)
     return {
         "order_id": order.order_id, "product": order.product_name, "brand": order.manufacturer,
         "partner_brand": order.is_partner_brand, "amount_inr": order.amount_inr, "status": order.status,

@@ -1,6 +1,7 @@
 """The ticket graph.
 
-intake -> route -> (refund agent <-> guarded tools, pausing for a lead above Rs 5,000)
+intake -> route -> gather (code looks up the order and its policies)
+       -> refund agent <-> guarded tools, only for eligible orders, pausing for a lead above Rs 5,000
        -> finalize -> messaging -> checker -> done
 
 The orchestration is code. The model only fills in the parts that need language: understanding
@@ -67,23 +68,23 @@ class Deps:
 REFUND_OUTCOMES = ("auto_refund", "refund_after_approval")
 POLICY_OUTCOMES = REFUND_OUTCOMES + ("refund_rejected_by_lead", "deny_window", "deny_final_sale", "deny_regional_deadline")
 DEFAULT_QUERY = {
-    "refund-policy": "refund policy return window damaged items sale items refund method",
+    "refund-policy": "refund policy damaged items refund method",
     "regional-terms-ca": "Canada damaged deliveries report within 14 days",
     "warranty-blendpro": "BlendPro warranty coverage transit damage replacement",
 }
+# when code fetches the policy for a denial, ask for the section that explains that denial
+DENIAL_QUERY = {
+    "deny_window": "return window 30 days from delivery",
+    "deny_final_sale": "sale items final sale change of mind",
+    "deny_regional_deadline": "damaged items photo report",
+}
+AGENT_TOOLS = ("search_policy", "issue_refund")
 
 
 def build_graph(deps: Deps, checkpointer=None):
-    base = deps.model or get_model()
-    # the agent only gets issue_refund once a lookup says the order is eligible. can't misuse a tool
-    # it doesn't have. the guard still checks everything underneath
-    with_refund = base.bind_tools(list(TOOLS.values()))
-    without_refund = base.bind_tools([t for name, t in TOOLS.items() if name != "issue_refund"])
-
-    def agent_model_for(log: list[dict]):
-        lookup = next((e for e in reversed(log) if e["tool"] == "lookup_order"), None)
-        eligible = lookup is not None and lookup["ok"] and lookup["result"]["refund_check"]["decision"] == "eligible"
-        return with_refund if eligible else without_refund
+    # the agent only ever runs on an order a lookup already called eligible, and only gets the two
+    # tools that need judgment. lookups are code. the guard still checks every call underneath
+    agent_model = (deps.model or get_model()).bind_tools([TOOLS[name] for name in AGENT_TOOLS])
 
     def runtime(state: TicketState, role: str = "refund_agent") -> Runtime:
         case = state.get("case", {})
@@ -125,10 +126,23 @@ def build_graph(deps: Deps, checkpointer=None):
                  "money_arrives": log[1]["result"]["money_arrives"]}
         return {"tool_log": log, "outcome": "info_only", "facts": facts, "chunks": _chunks(log)}
 
+    def gather(state: TicketState) -> dict:
+        # every refund starts with these two, so code does them instead of spending model round trips
+        rt = runtime(state)
+        order_id = state["case"]["order_id"]
+        log = [system_call("lookup_order", {"order_id": order_id}, rt)]
+        if log[0]["ok"]:
+            log.append(system_call("get_related_policies", {"order_id": order_id}, rt))
+        return {"tool_log": log}
+
     def refund_agent(state: TicketState) -> dict:
         history = state.get("messages") or []
-        new = [] if history else refund.first_messages(state["case"], state["message"], bool(state.get("attachments")))
-        agent_model = agent_model_for(state.get("tool_log", []))
+        new = []
+        if not history:
+            log = state["tool_log"]
+            order = next(e for e in reversed(log) if e["tool"] == "lookup_order")["result"]
+            related = next(e for e in reversed(log) if e["tool"] == "get_related_policies")["result"]
+            new = refund.first_messages(state["case"], state["message"], bool(state.get("attachments")), order, related)
         ai = agent_model.invoke([*history, *new])
         for _ in range(2):
             hint = None if ai.tool_calls else refund.missing_step(state.get("tool_log", []))
@@ -225,7 +239,8 @@ def build_graph(deps: Deps, checkpointer=None):
         have = {c["doc_id"] for c in _chunks([*log, *extra])}
         for doc in required:
             if doc not in have:
-                extra.append(system_call("search_policy", {"query": DEFAULT_QUERY[doc], "doc_ids": [doc]}, rt))
+                query = DENIAL_QUERY.get(outcome, DEFAULT_QUERY[doc]) if doc == "refund-policy" else DEFAULT_QUERY[doc]
+                extra.append(system_call("search_policy", {"query": query, "doc_ids": [doc]}, rt))
         return {"tool_log": extra, "outcome": outcome, "facts": facts,
                 "chunks": _chunks([*log, *extra]), "required_docs": required}
 
@@ -268,8 +283,15 @@ def build_graph(deps: Deps, checkpointer=None):
         if case["order_id"] is None:
             return "ask_order" if kind in ("refund", "refund_status") or case["reason"] != "unknown" else "escalate"
         if kind == "refund":
-            return "refund_agent"
+            return "gather"
         return "status"
+
+    def after_gather(state: TicketState) -> str:
+        # not found, not eligible, missing a photo: nothing for the agent to decide, code finishes it
+        lookup = next(e for e in reversed(state["tool_log"]) if e["tool"] == "lookup_order")
+        if lookup["ok"] and lookup["result"]["refund_check"]["decision"] == "eligible":
+            return "refund_agent"
+        return "finalize"
 
     def after_agent(state: TicketState) -> str:
         last = state["messages"][-1]
@@ -278,8 +300,7 @@ def build_graph(deps: Deps, checkpointer=None):
         return "finalize"
 
     def after_tools(state: TicketState) -> str:
-        # code decides when the loop is over, so the model never gets a spare turn to try a refund
-        # on an order that isn't eligible
+        # code decides when the loop is over, the model doesn't get spare turns
         if refund.missing_step(state.get("tool_log", [])) is None or state.get("steps", 0) >= config.MAX_AGENT_STEPS:
             return "finalize"
         return "refund_agent"
@@ -291,12 +312,13 @@ def build_graph(deps: Deps, checkpointer=None):
 
     g = StateGraph(TicketState)
     for name, fn in [("intake", intake), ("refuse", refuse), ("escalate", escalate), ("ask_order", ask_order),
-                     ("status", status), ("refund_agent", refund_agent), ("tools", tools), ("finalize", finalize),
+                     ("status", status), ("gather", gather), ("refund_agent", refund_agent), ("tools", tools), ("finalize", finalize),
                      ("messaging", messaging), ("checker", checker), ("fallback", fallback)]:
         g.add_node(name, fn)
     g.add_edge(START, "intake")
     g.add_conditional_edges("intake", after_intake,
-                            ["refuse", "escalate", "ask_order", "status", "refund_agent"])
+                            ["refuse", "escalate", "ask_order", "status", "gather"])
+    g.add_conditional_edges("gather", after_gather, ["refund_agent", "finalize"])
     g.add_conditional_edges("refund_agent", after_agent, ["tools", "finalize"])
     g.add_conditional_edges("tools", after_tools, ["refund_agent", "finalize"])
     for name in ("refuse", "escalate", "ask_order", "status", "finalize"):

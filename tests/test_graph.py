@@ -74,10 +74,9 @@ def test_small_refund_runs_without_pause(conn, make):
 
 
 def test_agent_that_goes_quiet_gets_nudged(conn, make):
-    # goes silent after the lookup, the stop check tells it what's next and it carries on
-    replies = [call("lookup_order", 1, order_id=4472), AIMessage(content=""),
-               call("get_related_policies", 2, order_id=4472), call("search_policy", 3, query="damaged"),
-               call("issue_refund", 4, order_id=4472, amount_inr=1499)]
+    # goes silent on its first turn, the stop check tells it what's next and it carries on
+    replies = [AIMessage(content=""), call("search_policy", 1, query="damaged"),
+               call("issue_refund", 2, order_id=4472, amount_inr=1499)]
     text = "Your refund of Rs 1499 has been issued. It reaches your original payment method in 5-7 business days."
     g, _ = make(replies, damaged(4472), text)
     view = start_ticket(g, conn, "C001", "lid snapped, order 4472", ["photo.jpg"], ticket_id="T4", trace_dir=None)
@@ -85,34 +84,34 @@ def test_agent_that_goes_quiet_gets_nudged(conn, make):
 
 
 def test_agent_that_never_refunds_escalates_to_a_human(conn, make):
-    replies = [call("lookup_order", 1, order_id=4472)]  # then nothing, forever
+    replies = [call("search_policy", 1, query="damaged")]  # then nothing, forever
     g, _ = make(replies, damaged(4472), "A member of our team will look at this and get back to you.")
     view = start_ticket(g, conn, "C001", "lid snapped, order 4472", ["photo.jpg"], ticket_id="T5", trace_dir=None)
     assert view["outcome"] == "escalate"
     assert refunds(conn, "T5") == []
 
 
-def test_ineligible_order_ends_before_agent_can_try_a_refund(conn, make):
-    # 4473 is 40 days old. after the search the loop ends, so the scripted refund attempt is never used
-    replies = full_run(4473, 3999)
+def test_ineligible_order_never_reaches_the_agent(conn, make):
+    # 4473 is 40 days old. code looks it up, sees it's not eligible and finishes without the model
     text = "Order 4473 was delivered 40 days ago, which is past the 30 day return window."
-    g, model = make(replies, damaged(4473), text)
+    g, model = make(full_run(4473, 3999), damaged(4473), text)
     view = start_ticket(g, conn, "C003", "air fryer broke, order 4473", ["photo.jpg"], ticket_id="T6", trace_dir=None)
     assert view["outcome"] == "deny_window"
-    assert model.calls == 3
+    assert model.calls == 0
     assert refunds(conn, "T6") == []
+    # the reply still gets the policy behind the denial, fetched by code
+    assert any(c.startswith("refund-policy:v4:") for c in view["citations"])
 
 
-def test_refund_tool_only_offered_after_an_eligible_lookup(conn, make):
+def test_agent_only_gets_the_two_judgment_tools(conn, make):
     text = "Your refund of Rs 1499 has been issued. It reaches your original payment method in 5-7 business days."
     g, model = make(full_run(4472, 1499), damaged(4472), text)
     start_ticket(g, conn, "C001", "lid snapped, order 4472", ["photo.jpg"], ticket_id="T9", trace_dir=None)
-    assert "issue_refund" not in model.offered[0]  # nothing looked up yet
-    assert "issue_refund" in model.offered[-1]
-
-    g, model = make(full_run(4473, 3999), damaged(4473), "Past the 30 day window, sorry.")
-    start_ticket(g, conn, "C003", "air fryer broke, order 4473", ["photo.jpg"], ticket_id="T10", trace_dir=None)
-    assert all("issue_refund" not in names for names in model.offered)
+    assert model.offered and all(names == {"search_policy", "issue_refund"} for names in model.offered)
+    state = g.get_state({"configurable": {"thread_id": "T9"}}).values
+    by = {(e["tool"], e["by"]) for e in state["tool_log"]}
+    assert {("lookup_order", "system"), ("get_related_policies", "system"),
+            ("search_policy", "agent"), ("issue_refund", "agent")} <= by
 
 
 def test_checker_blocks_a_lying_reply_and_falls_back(conn, make):
@@ -127,7 +126,7 @@ def test_checker_blocks_a_lying_reply_and_falls_back(conn, make):
 
 def test_other_customers_order_looks_like_it_does_not_exist(conn, make):
     # C001 asks about 4471, which is C002's. same answer as a made up order number
-    replies = [call("lookup_order", 1, order_id=4471), AIMessage(content="")]
-    g, _ = make(replies, damaged(4471), "I couldn't find that order on your account. Could you check the number?")
+    g, model = make([], damaged(4471), "I couldn't find that order on your account. Could you check the number?")
     view = start_ticket(g, conn, "C001", "refund order 4471", ["photo.jpg"], ticket_id="T8", trace_dir=None)
     assert view["outcome"] == "deny_not_found"
+    assert model.calls == 0
