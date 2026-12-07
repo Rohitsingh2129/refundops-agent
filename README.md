@@ -4,7 +4,7 @@ A customer-support agent that handles refund requests end to end. It reads the c
 
 The model never gets the final say on money. Eligibility, amounts, permissions and approvals are enforced in plain Python, and every reply is checked against the database before the customer sees it.
 
-Built with **LangGraph** (control flow, human approval via `interrupt`), **LangChain** (models, tools, retrieval), **FastAPI**, **Streamlit**, SQLite, and a local or hosted LLM (Ollama `qwen3:8b` locally, Groq in the cloud).
+Built with **LangGraph** (control flow, human approval via `interrupt`), **LangChain** (models, tools, retrieval), **FastAPI**, **Streamlit**, SQLite, and a local or hosted LLM (Ollama `qwen3:8b` locally, `gpt-oss-120b` on Groq in the cloud).
 
 > Demo case: *"My BlendPro blender from order 4471 arrived with a cracked jar. I bought it in the holiday sale. Can I still get a refund?"* The order is from Canada, the brand is a partner brand and it cost Rs 6,499. The agent finds three policies that apply (general refund policy v4, Canada terms, BlendPro warranty), confirms that damaged sale items are refundable, pauses for a lead because the amount is over Rs 5,000, pays exactly once after approval, and tells the customer the money arrives in 5-7 business days and that the warranty offers a free replacement.
 
@@ -115,12 +115,18 @@ python -m evals.run              # full golden eval against the configured model
 Docker:
 
 ```bash
-docker compose up --build        # API on :8000, UI on :8501
+docker compose up --build                 # API on :8000, UI on :8501, as two services
+docker build -t refundops . && docker run -p 7860:7860 --env-file .env refundops   # everything on one port
 ```
 
-For single-port hosts such as Hugging Face Spaces or Render, run `sh scripts/start.sh`. It starts the API internally and serves the UI on `$PORT`.
+The image's default command (`scripts/start.sh`) runs the API inside the container and serves the UI on `$PORT` (7860 by default), which is what single-port hosts like Hugging Face Spaces expect.
 
-CI (`.github/workflows/ci.yml`) runs the unit tests and the retrieval eval on every push, builds and boots the Docker image, and runs the full golden eval nightly on Groq when the `GROQ_API_KEY` secret is set.
+CI (`.github/workflows/ci.yml`):
+- every push runs the unit tests and the retrieval eval, then builds the image and boots it the way the host runs it
+- pushes to `main` deploy to a Hugging Face Space once those pass (needs an `HF_TOKEN` secret and an `HF_SPACE` variable)
+- the full golden eval on Groq is a manual job, because one run uses most of the free tier's daily token budget, which the live demo shares
+
+For a public demo, set these on the host: `MODEL=groq:openai/gpt-oss-120b`, `GROQ_API_KEY`, `LEAD_TOKENS`, `RESET_ON_START=1`, and `DEMO_LEAD_TOKEN` (one of the lead tokens, pre-filled in the UI so visitors can try the approval side).
 
 ## Layout
 

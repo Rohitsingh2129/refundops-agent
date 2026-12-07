@@ -19,8 +19,9 @@ COPY scripts scripts
 # pull the embedding model at build time, so the first request isn't stuck downloading it
 RUN python -c "from app.rag.retrieve import get_embedder; get_embedder()"
 
-RUN useradd --create-home app && mkdir -p /data && chown -R app /data /opt/models
+RUN useradd --create-home --uid 1000 app && mkdir -p /data && chown -R app /data /opt/models
 USER app
 
-EXPOSE 8000 8501
-CMD ["uvicorn", "app.api:api", "--host", "0.0.0.0", "--port", "8000"]
+# default is the whole app on one port (what hugging face spaces wants). compose runs api and ui separately
+EXPOSE 7860
+CMD ["sh", "scripts/start.sh"]
