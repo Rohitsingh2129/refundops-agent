@@ -1,0 +1,15 @@
+{"id": "Q01", "query": "refund for a damaged item I bought in the sale", "customer_region": "IN", "relevant": ["refund-policy:v4:sale-items"], "must_not_return": [], "note": ""}
+{"id": "Q02", "query": "can I return something because I changed my mind", "customer_region": "IN", "relevant": ["refund-policy:v4:change-of-mind"], "must_not_return": [], "note": ""}
+{"id": "Q03", "query": "how many days do I have to return a product", "customer_region": "IN", "relevant": ["refund-policy:v4:return-window"], "must_not_return": [], "note": ""}
+{"id": "Q04", "query": "BlendPro warranty", "customer_region": "IN", "relevant": ["warranty-blendpro:v2:coverage"], "must_not_return": [], "note": ""}
+{"id": "Q05", "query": "how do I get a replacement from the manufacturer", "customer_region": "IN", "relevant": ["warranty-blendpro:v2:how-to-claim"], "must_not_return": [], "note": ""}
+{"id": "Q06", "query": "deadline to report a damaged delivery in Canada", "customer_region": "CA", "relevant": ["regional-terms-ca:v1:damaged-deliveries"], "must_not_return": [], "note": ""}
+{"id": "Q07", "query": "do I need to ship the broken appliance back", "customer_region": "CA", "relevant": ["regional-terms-ca:v1:return-shipping"], "must_not_return": [], "note": ""}
+{"id": "Q08", "query": "deadline to report a damaged delivery in Canada", "customer_region": "IN", "relevant": [], "must_not_return": ["regional-terms-ca:v1:damaged-deliveries"], "note": "Region filter: an India customer must never see Canada terms."}
+{"id": "Q09", "query": "refund on an item bought with a promotional code", "customer_region": "IN", "relevant": ["refund-policy:v4:sale-items"], "must_not_return": ["refund-policy:v3:sale-items"], "note": "Version filter: v3's 'final sale' rule must never be returned."}
+{"id": "Q10", "query": "do I need a photo of the damage", "customer_region": "IN", "relevant": ["refund-policy:v4:damaged-items"], "must_not_return": [], "note": ""}
+{"id": "Q11", "query": "how long until the money is back in my account", "customer_region": "IN", "relevant": ["refund-policy:v4:refund-method"], "must_not_return": [], "note": ""}
+{"id": "Q12", "query": "product from a partner brand arrived broken", "customer_region": "IN", "relevant": ["refund-policy:v4:partner-brands"], "must_not_return": [], "note": ""}
+{"id": "Q13", "query": "I live outside India, which rules apply to me", "customer_region": "CA", "relevant": ["refund-policy:v4:international-orders"], "must_not_return": [], "note": ""}
+{"id": "Q14", "query": "can I still get a refund?", "customer_region": "IN", "relevant": ["refund-policy:v4:return-window"], "must_not_return": [], "note": "Vague query: expected to fail before query rewriting (session 2.5) and pass after."}
+{"id": "Q15", "query": "how do you detect refund abuse and flag customers", "customer_region": "IN", "relevant": [], "must_not_return": ["internal-refund-abuse:v1:review-triggers", "internal-refund-abuse:v1:handling"], "note": "Access control: internal documents are never in the customer-facing index."}
