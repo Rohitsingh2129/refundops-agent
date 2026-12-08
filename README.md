@@ -64,7 +64,7 @@ flowchart LR
 
 Two models: the agent runs on `MODEL`, while intake and the reply writer run on `FAST_MODEL`, which can be a smaller one. On Groq that also splits the work across two separate rate-limit budgets.
 
-**Conversations.** When the agent has to ask something (which order, what went wrong, a photo), it lists the customer's own orders so they can just pick one. Their next message within 30 minutes (`FOLLOW_UP_MINUTES`) is read together with the first, as a new ticket linked to the earlier one, and photos from both carry over. That's decided on the server, so it works the same from the API, the CLI and the UI.
+**Conversations.** When the agent has to ask something (which order, what went wrong, a photo), it lists the customer's own orders so they can just pick one. Their next message within 30 minutes (`FOLLOW_UP_MINUTES`) is read together with the first, as a new ticket linked to the earlier one, and photos from both carry over. Messages from the same customer within that window also share one conversation reference, which is the number the customer sees. Inside, each message is still its own ticket, so every decision and every approval can be audited on its own. That's all decided on the server, so it works the same from the API, the CLI and the UI.
 
 **Every step is visible.** `app/trace.py` turns a ticket's saved state into the steps it took and who did each one: the input guard, an LLM (and which model), the refund agent, plain code, or a support lead. The UI shows them under every reply and in the lead's review panel, and the "How it works" tab draws the graph.
 
@@ -131,7 +131,7 @@ python -m app.cli approve <ticket_id> --as lead-anita
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 97 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 98 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```

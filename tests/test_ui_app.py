@@ -89,6 +89,7 @@ def test_full_approval_flow_with_a_photo(blender, tmp_path):
     assert steps["metadata"]["title"] == "How the agent handled this"
     assert "Paused for approval" in steps["content"] and "(refund agent," in steps["content"]
     assert "Waiting for a support lead" in answer["content"] and "Rs 6,499" in answer["content"]
+    assert f"Reference {history[0]['ticket']['conversation_id']}" in answer["content"]
 
     note, rows, pick = ui.load_queue(lead)
     assert len(rows) == 1 and rows[0][3] == "Rs 6,499" and rows[0][5] == 1
@@ -152,13 +153,15 @@ def test_signing_out_clears_the_chat(blender):
     assert history
     session, note, password, *views = ui.sign_out()
     assert session is None and views[-1] == [] and views[-2] == []
-    assert "**4471**" in ui.customer_card("C002") and "waits for a support lead" in ui.customer_card("C002")
+    card = ui.customer_card("C002")
+    assert "Order 4471" in card and "Order 4476" in card and "waits for a support lead" in card
+    assert "4472" not in card  # someone else's order
     assert "4471" in ui.use_sample(emily)["text"]
 
 
-def test_guide_and_diagram_cover_everything(blender):
-    rows = ui.guide_rows()
-    assert len(rows) == 13 and all(r[-1] for r in rows)  # every seeded order says what it shows
+def test_every_order_has_a_hint_and_the_diagram_covers_the_graph(blender):
+    orders = [o["order_id"] for p in ui.customers() for o in p["orders"]]
+    assert len(orders) == 13 and all(ui.SCENARIOS.get(int(o)) for o in orders)
     nodes = set(blender.app.graph.get_graph().nodes) - {"__start__", "__end__"}
     assert nodes and all(name in ui.DIAGRAM for name in nodes)  # the drawing can't drift from the graph
 

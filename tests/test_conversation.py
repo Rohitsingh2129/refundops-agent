@@ -80,6 +80,18 @@ def test_only_an_open_question_joins_messages(conn, run):
     assert start_ticket(g, conn, "C003", "refund 4473 please", [], ticket_id="T1", trace_dir=None)["outcome"] == "deny_window"
     view = start_ticket(g, conn, "C003", "and 4475?", [], ticket_id="T2", trace_dir=None)
     assert seen[-1] == "and 4475?" and view["follow_up_of"] is None
+    # still one conversation for the customer though, so one reference number
+    assert view["conversation_id"] == "T1"
+
+
+def test_a_new_conversation_starts_after_a_break_and_per_customer(conn, run):
+    g, _ = run({"refund 4473 please": case(order_id=4473), "refund 4472 please": case(order_id=4472)})
+    start_ticket(g, conn, "C003", "refund 4473 please", [], ticket_id="T1", trace_dir=None)
+    other = start_ticket(g, conn, "C001", "refund 4472 please", [], ticket_id="T2", trace_dir=None)
+    assert other["conversation_id"] == "T2"
+    conn.execute("UPDATE tickets SET created_at = datetime('now', '-2 hours') WHERE ticket_id = 'T1'")
+    later = start_ticket(g, conn, "C003", "refund 4473 please", [], ticket_id="T3", trace_dir=None)
+    assert later["conversation_id"] == "T3"
 
 
 def test_another_customer_never_picks_up_the_question(conn, run):
