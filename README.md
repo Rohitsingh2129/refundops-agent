@@ -144,7 +144,9 @@ CI (`.github/workflows/ci.yml`):
 
 ## Deploy
 
-The public demo runs as a Gradio Space on Hugging Face, in embedded mode: no `API_URL`, so the UI runs the ticket service in its own process. CI pushes `main` to the Space after the tests and the Docker check pass, and adds the Space settings (Gradio SDK, `ui/app.py`, Python 3.13) to the top of the Space's copy of this README.
+The public demo runs as a Gradio Space on Hugging Face, in embedded mode: no `API_URL`, so the UI runs the ticket service in its own process. CI pushes `main` to the Space after the tests and the Docker check pass, and adds the Space settings (Gradio SDK, `ui/app.py`, Python 3.12) to the top of the Space's copy of this README.
+
+On a free account the only Space hardware is ZeroGPU. That works: the app never asks for a GPU, so it just runs on the CPU side. The models are on Groq and the embedder runs on CPU.
 
 Set these as Space secrets:
 
