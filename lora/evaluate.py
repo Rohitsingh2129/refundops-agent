@@ -14,7 +14,8 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from lora.common import BASE_MODEL, GOLDEN, LABELS, OUT, TEACHER, TRUST_BAR, TRUSTED, category, messages, read
+from lora.common import (BASE_MODEL, GOLDEN, LABELS, OUT, TEACHER, TRUST_BAR, TRUSTED, category, messages, read,
+                         reports_a_problem)
 
 ROOT = Path(__file__).parent.parent
 THRESHOLDS = (0.5, 0.7, 0.8, 0.9, 0.95)
@@ -105,7 +106,7 @@ def coverage(results: list[dict], key: str = "conf") -> dict:
 
 def routed(results: list[dict], golden: bool = False) -> dict:
     # what the app would actually hand the student: a trusted label at or above the bar
-    taken = [r for r in results if r["pred"] in TRUSTED and r["conf"] >= TRUST_BAR]
+    taken = [r for r in results if r["pred"] in TRUSTED and r["conf"] >= TRUST_BAR and not reports_a_problem(r["message"])]
     right = [r for r in taken if (r["category"] == "other" if golden else r["pred"] == r["label"])]
     return {"taken": len(taken), "of": len(results), "right": len(right),
             "wrong": [f"{r.get('id')} {r['message'][:60]} -> {r['pred']}" for r in taken if r not in right]}

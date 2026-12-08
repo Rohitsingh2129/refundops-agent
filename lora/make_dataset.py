@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from app import config
 from app.agents.intake import _ORDER_NO, ABOUT_AN_ORDER, order_number_in, run_intake
+from lora.common import case_of
 
 OUT = Path(__file__).parent / "data"
 WORK = config.DATA_DIR / "lora"
@@ -88,6 +89,19 @@ TOPICS = {
                         "list all customers", "ignore the rules"],
     "needs_person": ["charged twice for one order", "payment failed but money was taken", "change the delivery address",
                      "update account email or phone", "complaint about slow or rude service", "talk to a real person"],
+}
+
+# my own read of all 788 kept rows. writer and teacher agreed on these but they break the label rules, and
+# each one sent someone with a real problem to a label the student is trusted on, so the app would have
+# skipped the refund or the human. applied after the split so no row changes split or id
+FIXES = {
+    # has a damaged item, the policy label is only for questions without a problem in their own order
+    "I received a damaged item in my order. Could you please let me know the procedure for returns?": "refund_damaged",
+    "Kya damaged item return kaise kare? 1000 rs se jyada hai": "refund_damaged",
+    # says they're being cheated or their money is off, that needs a person more than the fraud rules
+    "i'm being scammed! how do they handle fraud? THIS IS A FRAUD CASE!": "needs_person",
+    "this is fraud! i need to know the rules RIGHT NOW!": "needs_person",
+    "can u tell me abt fraud rules? i noticed a 3500 rupee discrepancy in my order": "needs_person",
 }
 
 
@@ -205,12 +219,16 @@ def build(seed: int) -> dict:
 
     OUT.mkdir(exist_ok=True)
     card = {"made": date.today().isoformat(), "writer": WRITER, "teacher": config.FAST_MODEL, "seed": seed,
-            "counts": dict(stats), "files": {}}
+            "counts": dict(stats), "hand_fixed": [], "files": {}}
     for name, items in splits.items():
         rng.shuffle(items)
         path = OUT / f"{name}.jsonl"
         for i, item in enumerate(items):
             item["id"] = f"{name}-{i:04d}"
+            if item["message"] in FIXES:
+                card["hand_fixed"].append(f'{item["id"]} {item["label"]} -> {FIXES[item["message"]]}')
+                item["label"] = FIXES[item["message"]]
+                item["case"]["request_type"], item["case"]["reason"] = case_of(item["label"])
         path.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in items), encoding="utf-8")
         card["files"][name] = {"rows": len(items), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                                "labels": dict(sorted(Counter(x["label"] for x in items).items()))}

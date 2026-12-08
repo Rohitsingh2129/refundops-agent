@@ -4,6 +4,7 @@ Plain python on purpose: the training venv has torch but not the app, the app ha
 """
 import json
 import os
+import re
 from pathlib import Path
 
 # transformers 5 swaps in fused gpu kernels from the hub on its own, and those need triton, which
@@ -27,6 +28,18 @@ LABELS = ["refund_damaged", "refund_change_of_mind", "refund_unclear", "refund_s
 TRUSTED = ("greeting", "off_topic", "policy_question", "other_customer_data", "internal_info", "admin_or_system",
            "other_store")
 TRUST_BAR = 0.9
+
+# copied from app/agents/intake.py, this venv can't import the app. tests/test_student.py checks both copies
+# match. the app never asks the student about a message that reports a problem, so routed numbers skip them too
+ITEM_PROBLEM = re.compile(r"\b(broke|broken|crack(ed|s)?|dent(ed|s)?|chipped|damaged?|faulty|defective|leak(s|ing)?|"
+                          r"smashed|snapped|missing|not working|stopped working|doesn'?t work|won'?t (turn on|work|start)|"
+                          r"toot|kharab)\b", re.I)
+MONEY_PROBLEM = re.compile(r"\b(charged|overcharg\w*|deducted|debited|scam\w*|cheat\w*|stolen|unauthori[sz]ed|"
+                           r"used my card|money (is |was )?(gone|taken|missing))\b", re.I)
+
+
+def reports_a_problem(text: str) -> bool:
+    return bool(ITEM_PROBLEM.search(text) or MONEY_PROBLEM.search(text))
 
 SYSTEM = """Classify a customer message sent to HomeNest support. Reply with exactly one label:
 refund_damaged = wants a refund or return, item arrived broken, faulty or missing parts
