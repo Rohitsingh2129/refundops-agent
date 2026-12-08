@@ -29,6 +29,11 @@ jobs:
         run: python -m pytest -q
       - name: retrieval eval (fails on any leak of a wrong-region or internal chunk)
         run: python -m evals.retrieval_eval
+      - name: the space installs gradio extras and spaces on top of requirements.txt, check they still fit
+        if: matrix.python == '3.12'
+        run: |
+          GRADIO=$(grep '^gradio==' requirements.txt | cut -d= -f3)
+          pip install --dry-run -q -r requirements.txt "gradio[oauth,mcp]==$GRADIO" spaces
 
   docker:
     needs: test
@@ -63,12 +68,13 @@ jobs:
         if: env.HF_TOKEN != '' && env.HF_SPACE != ''
         run: |
           # spaces read their settings from the top of README.md, only the space copy gets them
+          GRADIO=$(grep '^gradio==' requirements.txt | cut -d= -f3)
           {
             echo "---"
             echo "title: RefundOps Agent"
             echo "short_description: Refund agent with guardrails and human approval"
             echo "sdk: gradio"
-            echo "sdk_version: 6.33.0"
+            echo "sdk_version: $GRADIO"
             echo "python_version: '3.12.12'"
             echo "app_file: ui/app.py"
             echo "license: mit"
