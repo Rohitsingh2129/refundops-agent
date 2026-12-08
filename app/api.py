@@ -91,6 +91,11 @@ def my_orders(customer_id: str = Depends(customer), app: App = Depends(get_app))
     return customer_orders(app.conn, customer_id)
 
 
+@api.get("/conversation")
+def my_conversation(customer_id: str = Depends(customer), app: App = Depends(get_app)):
+    return tickets.latest_conversation(app.graph, app.conn, customer_id)
+
+
 @api.get("/approvals")
 def approvals(lead_id: str = Depends(lead), app: App = Depends(get_app)):
     return tickets.pending_approvals(app.graph, app.conn)

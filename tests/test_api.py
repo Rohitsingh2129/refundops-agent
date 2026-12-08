@@ -111,5 +111,7 @@ def test_rejection_note_and_the_customers_order_list(client_for):
         orders = client.get("/orders", headers={"X-Customer-Id": "C002"}).json()
         assert next(o for o in orders if o["order_id"] == 4471)["refund"] == {"state": "rejected", "note": "Wear from use."}
         assert client.get("/orders").status_code == 422  # no customer, no list
+        assert [t["ticket_id"] for t in client.get("/conversation", headers={"X-Customer-Id": "C002"}).json()] == [tid]
+        assert client.get("/conversation", headers={"X-Customer-Id": "C001"}).json() == []
         # the list behind the login screen never carries refund details or notes
         assert all("refund" not in o for p in client.get("/customers").json() for o in p["orders"])

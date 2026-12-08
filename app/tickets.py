@@ -9,10 +9,12 @@ from pathlib import Path
 from langgraph.types import Command
 
 from app import config
-from app.input_guard import prepare
+from app.input_guard import mask_pii, prepare
 from app.trace import explain
 
 MAX_NOTE_CHARS = 500
+# how much of a conversation comes back when someone signs in again
+MAX_RESTORED = 20
 TRACE_FIELDS = ("ticket_id", "customer_id", "region", "message", "pii_masked", "flags", "case", "tool_log",
                 "outcome", "facts", "citations", "reply", "check", "reply_source", "needs_human")
 
@@ -40,6 +42,9 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
         raise UnknownCustomer(customer_id)
     ticket_id = ticket_id or new_ticket_id()
     files = list(attachments or [])
+    # just this message, masked like everything else. a follow up's state holds the joined text,
+    # this is what the chat shows when it comes back after a sign in
+    own_text = mask_pii(message)[0]
     latest = _latest_recent(conn, customer_id)
     # every message is its own ticket, so each decision and approval stays separate. messages close
     # together share one conversation reference though, that's the number the customer sees
@@ -54,8 +59,8 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
     # pii is masked here, before the graph, so raw phone numbers never land in state, checkpoints or traces
     state = {"ticket_id": ticket_id, "customer_id": customer_id, "region": row["region"],
              "attachments": files, **prepare(message)}
-    conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, follow_up_of, conversation_id) "
-                 "VALUES (?, ?, 'open', ?, ?)", (ticket_id, customer_id, earlier, conversation))
+    conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, follow_up_of, conversation_id, customer_text) "
+                 "VALUES (?, ?, 'open', ?, ?, ?)", (ticket_id, customer_id, earlier, conversation, own_text))
     conn.commit()
     graph.invoke(state, _config(ticket_id))
     return _sync(graph, conn, ticket_id, trace_dir)
@@ -80,6 +85,19 @@ def get_ticket(graph, conn, ticket_id: str) -> dict | None:
     if row is None:
         return None
     return _view(graph, ticket_id, dict(row))
+
+
+def latest_conversation(graph, conn, customer_id: str) -> list[dict]:
+    """The customer's most recent conversation, oldest message first, with every ticket as it stands now."""
+    row = conn.execute("SELECT ticket_id, conversation_id FROM tickets WHERE customer_id = ? ORDER BY rowid DESC LIMIT 1",
+                       (customer_id,)).fetchone()
+    if row is None:
+        return []
+    conversation = row["conversation_id"] or row["ticket_id"]
+    # customer_id in the query too, so a reference can never pull in someone else's tickets
+    rows = conn.execute("SELECT * FROM tickets WHERE customer_id = ? AND (conversation_id = ? OR ticket_id = ?) "
+                        "ORDER BY rowid DESC LIMIT ?", (customer_id, conversation, conversation, MAX_RESTORED)).fetchall()
+    return [_view(graph, r["ticket_id"], dict(r)) for r in reversed(rows)]
 
 
 def pending_approvals(graph, conn) -> list[dict]:

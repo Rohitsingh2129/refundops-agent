@@ -58,6 +58,9 @@ class HttpBackend:
     def orders(self, customer_id: str) -> list[dict]:
         return self._call("GET", "/orders", headers={"X-Customer-Id": customer_id})
 
+    def conversation(self, customer_id: str) -> list[dict]:
+        return self._call("GET", "/conversation", headers={"X-Customer-Id": customer_id})
+
     def approvals(self, token: str) -> list[dict]:
         return self._call("GET", "/approvals", headers={"Authorization": f"Bearer {token}"})
 
@@ -113,6 +116,9 @@ class LocalBackend:
 
     def orders(self, customer_id: str) -> list[dict]:
         return customer_orders(self.app.conn, customer_id)
+
+    def conversation(self, customer_id: str) -> list[dict]:
+        return tickets.latest_conversation(self.app.graph, self.app.conn, customer_id)
 
     def approvals(self, token: str) -> list[dict]:
         self._lead(token)
