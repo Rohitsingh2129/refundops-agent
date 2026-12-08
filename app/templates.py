@@ -16,6 +16,8 @@ def fallback_reply(outcome: str, facts: dict) -> str:
                                    + (f"Their note: {facts['lead_note']} " if facts.get("lead_note") else "")
                                    + f"Our team is happy to help with other options.{warranty}",
         "info_only": (f"Order {order} has a refund on record. {ARRIVAL}" if facts.get("refunds") else
+                      f"Your refund request for order {order} is waiting for a support lead's decision."
+                      if facts.get("waiting_for_lead") else
                       f"There's no refund on order {order} yet. If something's wrong with it, tell us what happened "
                       "and we'll take a look."),
         "deny_not_found": "I couldn't find that order on your account. Could you double check the order number?",
@@ -27,6 +29,8 @@ def fallback_reply(outcome: str, facts: dict) -> str:
         "deny_regional_deadline": f"I'm sorry, in Canada damage has to be reported within 14 days of delivery, "
                                   f"and order {order} is past that.",
         "escalate": "Thanks for reaching out. A member of our team will look at this and get back to you.",
+        "already_pending": f"Your refund request for order {order} is already with a support lead. "
+                           "You'll see their decision here once it's made.",
         "refuse": "Sorry, I can't help with that. I'm happy to help with questions about your own orders.",
         "greeting": "Hi, thanks for getting in touch with HomeNest. How can I help with your orders today?",
         "off_topic": "Sorry, I can only help with HomeNest orders, refunds, returns and our store policies. "

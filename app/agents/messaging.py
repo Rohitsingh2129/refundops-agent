@@ -34,9 +34,10 @@ GUIDANCE = {
                      "attached, ask for a photo. Don't promise a refund or say one will be processed."),
     "info_only": ("Answer their question about the order from FACTS. FACTS.delivery says if it's delivered or still "
                   "on its way; never give a delivery date or time, there's no tracking data. If FACTS.refunds lists "
-                  "refunds, give the amount, the date and when the money arrives. If it's empty, say there's no refund "
-                  "on this order yet and invite them to say what went wrong if they'd like one. Never say a refund is "
-                  "being or will be processed."),
+                  "refunds, give the amount, the date and when the money arrives. If FACTS.waiting_for_lead is true, "
+                  "say their refund request is waiting for a support lead's decision. Otherwise, if it's empty, say "
+                  "there's no refund on this order yet and invite them to say what went wrong if they'd like one. "
+                  "Never say a refund is being or will be processed."),
     "deny_not_found": "Say you couldn't find that order on their account and ask them to double check the number. Share no other details.",
     "deny_not_delivered": "Explain the order hasn't been delivered yet so it can't be refunded; offer to pass a cancellation request to the team. Don't promise a refund.",
     "deny_already_refunded": "Explain the order was already refunded in full.",
@@ -44,6 +45,8 @@ GUIDANCE = {
     "deny_final_sale": "Explain sale items are final sale for change-of-mind returns.",
     "deny_regional_deadline": "Explain the Canada rule: damage has to be reported within 14 days of delivery.",
     "escalate": "Say a member of the team will look at this and get back to them. Make no promises.",
+    "already_pending": ("Say a refund request for this order is already with a support lead, and they'll see the "
+                        "decision here once it's made. Don't promise what the decision will be."),
     "refuse": "Politely say you can't help with that request, and offer help with their own orders.",
     "greeting": ("Reply to their greeting, thanks or goodbye in one or two short, friendly sentences, and ask how you "
                  "can help with their HomeNest orders, refunds or returns. Mention no order details."),

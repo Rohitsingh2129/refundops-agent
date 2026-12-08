@@ -10,7 +10,8 @@ from app.agents import intake as intake_mod
 from app.agents.checker import check_reply
 from app.agents.intake import Case
 from app.templates import fallback_reply
-from app.tickets import start_ticket
+from app.tickets import pending_approvals, start_ticket
+from tests.fakes import damaged, full_run
 from tests.test_conversation import case, run, state  # noqa: F401  (run is a fixture)
 from tests.test_ui_app import photo
 from tests.test_ui_backend import backend_for  # noqa: F401  (fixture)
@@ -169,3 +170,16 @@ def test_a_policy_answer_can_explain_the_warranty_but_an_order_reply_cannot_offe
     general = check_reply(text, [], "policy_answer", {}, set(), conn, "C004", "T-x")
     about_an_order = check_reply(text, [], "deny_window", {"warranty_applies": False}, set(), conn, "C004", "T-x")
     assert general.ok and not about_an_order.ok
+
+
+def test_asking_twice_doesnt_put_the_order_in_front_of_a_lead_twice(conn, run):
+    msg, where = "jar cracked, order 4471", "where is my refund for 4471?"
+    g, _ = run({msg: damaged(4471), where: case(kind="refund_status", order_id=4471)},
+               reply="Your refund request for order 4471 is with a support lead.", agent=full_run(4471, 6499))
+    assert start_ticket(g, conn, "C002", msg, ["p.jpg"], ticket_id="T1", trace_dir=None)["status"] == "awaiting_approval"
+    again = start_ticket(g, conn, "C002", msg, ["p.jpg"], ticket_id="T2", trace_dir=None)
+    assert again["status"] == "closed" and again["outcome"] == "already_pending"
+    assert "issue_refund" not in {e["tool"] for e in state(g, "T2")["tool_log"]}
+    assert [t["ticket_id"] for t in pending_approvals(g, conn)] == ["T1"]
+    start_ticket(g, conn, "C002", where, [], ticket_id="T3", trace_dir=None)
+    assert state(g, "T3")["facts"]["waiting_for_lead"] is True

@@ -85,7 +85,7 @@ OUTCOME_LABEL = {
     "deny_already_refunded": "Already refunded", "deny_final_sale": "Not refundable, final sale",
     "deny_not_delivered": "Not delivered yet", "deny_not_found": "Order not found",
     "deny_regional_deadline": "Past the reporting deadline", "deny_window": "Past the return window",
-    "policy_answer": "Policy answer",
+    "policy_answer": "Policy answer", "already_pending": "Already with a support lead",
     # plain conversation, no badge needed
     "greeting": "", "off_topic": "",
 }
@@ -265,7 +265,7 @@ LOGIN_HEAD = """
 
 # badge colour per outcome. anything denied is red, waiting is amber
 BADGE = {"auto_refund": "ok", "refund_after_approval": "ok", "ask_for_info": "info", "info_only": "info",
-         "policy_answer": "info", "escalate": "hand", "refuse": "no", "refund_rejected_by_lead": "no"}
+         "policy_answer": "info", "already_pending": "wait", "escalate": "hand", "refuse": "no", "refund_rejected_by_lead": "no"}
 
 
 @cache

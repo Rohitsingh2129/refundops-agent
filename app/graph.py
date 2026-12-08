@@ -56,6 +56,7 @@ class TicketState(TypedDict, total=False):
     reply_attempts: int
     reply_source: str
     needs_human: bool
+    waiting_on: str
 
 
 @dataclass
@@ -154,6 +155,8 @@ def build_graph(deps: Deps, checkpointer=None):
         if refunds:
             # only worth saying when there's money on its way
             facts["money_arrives"] = log[1]["result"]["money_arrives"]
+        elif _waiting_on(deps.conn, state["customer_id"], order_id, state["ticket_id"]):
+            facts["waiting_for_lead"] = True
         return {"tool_log": log, "outcome": "info_only", "facts": facts, "chunks": _chunks(log)}
 
     def gather(state: TicketState) -> dict:
@@ -161,8 +164,13 @@ def build_graph(deps: Deps, checkpointer=None):
         rt = runtime(state)
         order_id = state["case"]["order_id"]
         log = [system_call("lookup_order", {"order_id": order_id}, rt)]
-        if log[0]["ok"]:
-            log.append(system_call("get_related_policies", {"order_id": order_id}, rt))
+        if not log[0]["ok"]:
+            return {"tool_log": log}
+        # asking twice shouldn't put the same order in front of a lead twice
+        waiting = _waiting_on(deps.conn, state["customer_id"], order_id, state["ticket_id"])
+        if waiting:
+            return {"tool_log": log, "waiting_on": waiting}
+        log.append(system_call("get_related_policies", {"order_id": order_id}, rt))
         return {"tool_log": log}
 
     def refund_agent(state: TicketState) -> dict:
@@ -238,7 +246,9 @@ def build_graph(deps: Deps, checkpointer=None):
             "days_since_delivery": order["days_since_delivery"], "region": order["region"],
             "policy_check": check["explanation"],
         }
-        if paid:
+        if state.get("waiting_on"):
+            outcome = "already_pending"
+        elif paid:
             outcome = "refund_after_approval" if paid[-1].get("approved_by") else "auto_refund"
             facts["refunded_inr"] = paid[-1]["result"]["amount_inr"]
         elif any(e["error"] == "rejected_by_lead" for e in refunds):
@@ -334,7 +344,7 @@ def build_graph(deps: Deps, checkpointer=None):
     def after_gather(state: TicketState) -> str:
         # not found, not eligible, missing a photo: nothing for the agent to decide, code finishes it
         lookup = next(e for e in reversed(state["tool_log"]) if e["tool"] == "lookup_order")
-        if lookup["ok"] and lookup["result"]["refund_check"]["decision"] == "eligible":
+        if lookup["ok"] and lookup["result"]["refund_check"]["decision"] == "eligible" and not state.get("waiting_on"):
             return "refund_agent"
         return "finalize"
 
@@ -384,6 +394,14 @@ def _entry(name: str, args: dict, result: dict, by: str, approver: str | None = 
     if note:
         entry["note"] = note
     return entry
+
+
+def _waiting_on(conn: sqlite3.Connection, customer_id: str, order_id: int, ticket_id: str) -> str | None:
+    # another ticket of theirs already paused for a lead on this order
+    row = conn.execute("SELECT ticket_id FROM tickets WHERE customer_id = ? AND order_id = ? "
+                       "AND status = 'awaiting_approval' AND ticket_id != ?",
+                       (customer_id, order_id, ticket_id)).fetchone()
+    return row["ticket_id"] if row else None
 
 
 def _chunks(log: list[dict]) -> list[dict]:
