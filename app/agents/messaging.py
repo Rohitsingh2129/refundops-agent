@@ -27,8 +27,13 @@ GUIDANCE = {
     "auto_refund": "Confirm the refund amount and when the money arrives.",
     "refund_after_approval": "Confirm the refund was approved by a support lead and issued, the amount, and when it arrives.",
     "refund_rejected_by_lead": "Explain a support lead reviewed it and could not approve the refund. Offer further help.",
-    "ask_for_info": "Ask for exactly what is missing (see FACTS.missing). Don't promise a refund yet.",
-    "info_only": "Answer the status question: what was refunded and when the money arrives.",
+    "ask_for_info": ("Ask for what is missing (FACTS.missing). If it's the order number, list the orders in "
+                     "FACTS.your_orders (number and product) and ask which one. If FACTS.reason is unknown, also ask "
+                     "what went wrong with it. If something is damaged and no photo is attached, ask for a photo. "
+                     "Don't promise a refund or say one will be processed."),
+    "info_only": ("Answer the status question from FACTS.refunds. If it lists refunds, give the amount, the date and "
+                  "when the money arrives. If it's empty, say there's no refund on this order yet and invite them to "
+                  "say what went wrong if they'd like one. Never say a refund is being or will be processed."),
     "deny_not_found": "Say you couldn't find that order on their account and ask them to double check the number. Share no other details.",
     "deny_not_delivered": "Explain the order hasn't been delivered yet so it can't be refunded; offer to pass a cancellation request to the team. Don't promise a refund.",
     "deny_already_refunded": "Explain the order was already refunded in full.",
@@ -46,8 +51,17 @@ def run_messaging(outcome: str, facts: dict, chunks: list[dict], message: str, f
         must.append("Mention the BlendPro manufacturer warranty: they may choose a free replacement from BlendPro instead.")
     elif facts.get("partner_brand"):
         must.append("Do not say the manufacturer warranty covers this.")
-    if outcome in ("auto_refund", "refund_after_approval", "info_only"):
+    if outcome in ("auto_refund", "refund_after_approval") or (outcome == "info_only" and facts.get("refunds")):
         must.append(f"Say the money arrives in {policy.REFUND_ARRIVAL}.")
+    if facts.get("missing") == "order_id":
+        # same rules the checker enforces. spelled out here so the model gets them right the first time
+        listed = ", ".join(f"{o['order_id']} ({o['product']})" for o in facts.get("your_orders", []))
+        if listed:
+            must.append(f"List their orders, {listed}, and ask which one this is about.")
+        if facts.get("reason") == "unknown":
+            must.append("Ask what went wrong with it.")
+    if facts.get("missing") == "photo":
+        must.append("Ask for a photo of the damage.")
     if not chunks:
         # with nothing to cite, models grab a FACTS key like policy_check and the checker bounces it
         must.append("POLICY is empty, so citations must be an empty list.")
@@ -58,5 +72,6 @@ def run_messaging(outcome: str, facts: dict, chunks: list[dict], message: str, f
         f"{wrap_untrusted(message)}"
     )
     if feedback:
-        body += f"\n\nYOUR LAST DRAFT WAS REJECTED BY THE CHECKER: {feedback}\nWrite a new reply that fixes this."
+        body += (f"\n\nYOUR LAST DRAFT WAS REJECTED BY THE CHECKER: {feedback}\n"
+                 "Write a new reply that fixes this and still does everything under MUST.")
     return structured(Reply, [HumanMessage(body)], INSTRUCTIONS, get_model(config.FAST_MODEL))

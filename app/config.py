@@ -29,3 +29,7 @@ REASONING_EFFORT = os.getenv("REASONING_EFFORT", "low")
 LEAD_TOKENS = dict(pair.split(":", 1) for pair in os.getenv("LEAD_TOKENS", "dev-lead-token:lead-dev").split(",") if pair)
 # public demo: wipe the data on every start so each visitor gets the same story
 RESET_ON_START = os.getenv("RESET_ON_START", "0") == "1"
+# when the agent asks a customer for something, their next message within this window answers it
+FOLLOW_UP_MINUTES = int(os.getenv("FOLLOW_UP_MINUTES", "30"))
+# demo login for customers, one shared password. a real deployment needs real accounts
+CUSTOMER_PASSWORD = os.getenv("CUSTOMER_PASSWORD", "homenest-demo")

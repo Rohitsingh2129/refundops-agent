@@ -10,6 +10,7 @@ from langgraph.types import Command
 
 from app import config
 from app.input_guard import prepare
+from app.trace import explain
 
 TRACE_FIELDS = ("ticket_id", "customer_id", "region", "message", "pii_masked", "flags", "case", "tool_log",
                 "outcome", "facts", "citations", "reply", "check", "reply_source", "needs_human")
@@ -37,10 +38,19 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
     if row is None:
         raise UnknownCustomer(customer_id)
     ticket_id = ticket_id or new_ticket_id()
+    files = list(attachments or [])
+    earlier = _open_question(graph, conn, customer_id)
+    if earlier:
+        # the agent just asked this customer for something, so this message is the answer.
+        # read it together with the original request, photos included
+        before = graph.get_state(_config(earlier)).values
+        message = before["message"] + "\n" + message
+        files = [*before.get("attachments", []), *files]
     # pii is masked here, before the graph, so raw phone numbers never land in state, checkpoints or traces
     state = {"ticket_id": ticket_id, "customer_id": customer_id, "region": row["region"],
-             "attachments": attachments or [], **prepare(message)}
-    conn.execute("INSERT INTO tickets (ticket_id, customer_id, status) VALUES (?, ?, 'open')", (ticket_id, customer_id))
+             "attachments": files, **prepare(message)}
+    conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, follow_up_of) VALUES (?, ?, 'open', ?)",
+                 (ticket_id, customer_id, earlier))
     conn.commit()
     graph.invoke(state, _config(ticket_id))
     return _sync(graph, conn, ticket_id, trace_dir)
@@ -69,6 +79,19 @@ def pending_approvals(graph, conn) -> list[dict]:
     return [_view(graph, r["ticket_id"], dict(r)) for r in rows]
 
 
+def _open_question(graph, conn, customer_id: str) -> str | None:
+    # only the customer's latest ticket, only if it ended by asking them something, and only recently
+    row = conn.execute("SELECT ticket_id, outcome, created_at >= datetime('now', ?) AS recent FROM tickets "
+                       "WHERE customer_id = ? ORDER BY rowid DESC LIMIT 1",
+                       (f"-{config.FOLLOW_UP_MINUTES} minutes", customer_id)).fetchone()
+    if row is None or row["outcome"] != "ask_for_info" or not row["recent"]:
+        return None
+    # a long back and forth stops being one request, start fresh instead
+    if len(graph.get_state(_config(row["ticket_id"])).values.get("message", "")) > 3000:
+        return None
+    return row["ticket_id"]
+
+
 def _pending_interrupt(graph, ticket_id: str) -> dict | None:
     snapshot = graph.get_state(_config(ticket_id))
     for task in snapshot.tasks:
@@ -79,12 +102,14 @@ def _pending_interrupt(graph, ticket_id: str) -> dict | None:
 
 def _view(graph, ticket_id: str, row: dict) -> dict:
     values = graph.get_state(_config(ticket_id)).values
+    approval = _pending_interrupt(graph, ticket_id)
     return {
         **row,
         "message": values.get("message"),
         "reply": values.get("reply"),
         "citations": values.get("citations", []),
-        "approval_request": _pending_interrupt(graph, ticket_id),
+        "approval_request": approval,
+        "steps": explain(values, approval),
     }
 
 

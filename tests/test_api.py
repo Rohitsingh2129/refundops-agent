@@ -64,3 +64,32 @@ def test_unknown_customer_and_bad_input(client_for):
         assert client.post("/tickets", json={"message": "hi"}, headers={"X-Customer-Id": "C999"}).status_code == 404
         assert client.post("/tickets", json={"message": ""}, headers={"X-Customer-Id": "C001"}).status_code == 422
         assert client.post("/tickets", json={"message": "hi"}).status_code == 422
+
+
+def test_login_routes(client_for):
+    with client_for(4472, 1499, "ok") as client:
+        def login(kind: str, user_id: str, password: str):
+            return client.post(f"/login/{kind}", json={"user_id": user_id, "password": password})
+
+        ok = login("customer", "C002", config.CUSTOMER_PASSWORD)
+        assert ok.status_code == 200 and ok.json()["name"] == "Emily Tremblay"
+        assert login("staff", "lead-test", "test-token").json() == {"lead_id": "lead-test"}
+        assert login("customer", "C002", "test-token").status_code == 401
+        assert login("staff", "lead-test", config.CUSTOMER_PASSWORD).status_code == 401
+        assert login("staff", "lead-other", "test-token").status_code == 401
+        assert login("staff", "lead-test", "tökén").status_code == 401  # used to crash compare_digest
+        assert login("customer", "", "x").status_code == 422
+
+
+def test_http_backend_signs_in_through_the_api(client_for, monkeypatch):
+    import httpx
+
+    from ui.backend import HttpBackend, Unauthorized
+    with client_for(4472, 1499, "ok") as client:
+        # the ui's http backend, pointed at the test app instead of a real server
+        monkeypatch.setattr(httpx, "request", lambda method, url, timeout=None, **kw: client.request(method, url, **kw))
+        b = HttpBackend("http://testserver")
+        assert b.customer_login("C002", config.CUSTOMER_PASSWORD)["name"] == "Emily Tremblay"
+        assert b.staff_login("lead-test", "test-token") == "lead-test"
+        with pytest.raises(Unauthorized, match="don't match"):
+            b.customer_login("C002", "nope")

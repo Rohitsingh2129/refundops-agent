@@ -27,6 +27,7 @@ from app.agents.intake import run_intake
 from app.agents.messaging import run_messaging
 from app.llm import get_model
 from app.rag.retrieve import PolicyRetriever
+from app.services.orders import list_orders
 from app.services.payments import PaymentGateway
 from app.templates import fallback_reply
 from app.tools import TOOLS, Runtime, Session
@@ -79,6 +80,8 @@ DENIAL_QUERY = {
     "deny_regional_deadline": "damaged items photo report",
 }
 AGENT_TOOLS = ("search_policy", "issue_refund")
+# doc:vN:section, the shape ingestion gives every chunk
+_CHUNK_ID = re.compile(r"[a-z0-9-]+:v\d+:\S+")
 
 
 def build_graph(deps: Deps, checkpointer=None):
@@ -111,7 +114,13 @@ def build_graph(deps: Deps, checkpointer=None):
         return {"outcome": "escalate", "facts": {}}
 
     def ask_order(state: TicketState) -> dict:
-        return {"outcome": "ask_for_info", "facts": {"missing": "order_id"}}
+        # "which order?" is easier to answer with the list in front of you. only this customer's own orders
+        orders = list_orders(deps.conn, state["customer_id"])
+        case = state["case"]
+        facts = {"missing": "order_id", "your_orders": orders, "reason": case["reason"],
+                 "photo_attached": bool(state.get("attachments"))}
+        return {"tool_log": [_entry("list_orders", {}, {"ok": True, "result": orders}, by="system")],
+                "outcome": "ask_for_info", "facts": facts}
 
     def status(state: TicketState) -> dict:
         rt = runtime(state, role="status_agent")
@@ -122,8 +131,11 @@ def build_graph(deps: Deps, checkpointer=None):
         log.append(system_call("check_refund_status", {"order_id": order_id}, rt))
         log.append(system_call("search_policy", {"query": "when does the refund money arrive", "doc_ids": ["refund-policy"]}, rt))
         order = log[0]["result"]
-        facts = {"order_id": order_id, "product": order["product"], "refunds": log[1]["result"]["refunds"],
-                 "money_arrives": log[1]["result"]["money_arrives"]}
+        refunds = log[1]["result"]["refunds"]
+        facts = {"order_id": order_id, "product": order["product"], "refunds": refunds}
+        if refunds:
+            # only worth saying when there's money on its way
+            facts["money_arrives"] = log[1]["result"]["money_arrives"]
         return {"tool_log": log, "outcome": "info_only", "facts": facts, "chunks": _chunks(log)}
 
     def gather(state: TicketState) -> dict:
@@ -249,7 +261,9 @@ def build_graph(deps: Deps, checkpointer=None):
         feedback = "; ".join(state["check"]["problems"]) if attempts and state.get("check") else None
         chunks = state.get("chunks", [])
         reply = run_messaging(state["outcome"], state.get("facts", {}), chunks, state["message"], feedback)
-        citations = list(dict.fromkeys(c.strip() for c in reply.citations if c.strip()))
+        # small models sometimes paste a policy sentence in here instead of an id. that points at nothing,
+        # so drop it. a real looking id that was never retrieved still goes to the checker and fails there
+        citations = list(dict.fromkeys(c.strip() for c in reply.citations if _CHUNK_ID.fullmatch(c.strip())))
         for doc in state.get("required_docs", []):
             if not any(c.startswith(f"{doc}:") for c in citations):
                 best = next((c["chunk_id"] for c in chunks if c["doc_id"] == doc), None)

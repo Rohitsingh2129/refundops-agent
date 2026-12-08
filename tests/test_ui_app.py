@@ -5,6 +5,7 @@ import gradio as gr
 import pytest
 from PIL import Image
 
+from app import config
 from tests.test_ui_backend import backend_for  # noqa: F401  (fixture)
 from ui import app as ui
 
@@ -26,85 +27,140 @@ def photo(tmp_path: Path, name: str = "IMG_2041.jpeg", fmt: str = "JPEG") -> str
     return str(path)
 
 
+def signed_in(role: str, user_id: str, password: str) -> dict:
+    session, note, *_ = ui.sign_in(role, user_id, password)
+    assert session is not None, note
+    return session
+
+
+def test_sign_in_checks_the_password_and_role(blender):
+    emily = signed_in(ui.CUSTOMER, " c002 ", config.CUSTOMER_PASSWORD)
+    assert emily == {"role": "customer", "id": "C002", "name": "Emily Tremblay", "region": "CA"}
+    lead = signed_in(ui.STAFF, "lead-test", "test-token")
+    assert lead == {"role": "staff", "id": "lead-test", "token": "test-token"}
+
+    for role, user, pw in [(ui.CUSTOMER, "C002", "wrong"), (ui.CUSTOMER, "C999", config.CUSTOMER_PASSWORD),
+                           (ui.CUSTOMER, "C002", "test-token"), (ui.STAFF, "lead-test", config.CUSTOMER_PASSWORD),
+                           (ui.STAFF, "lead-someone-else", "test-token"), (ui.STAFF, "lead-test", "pässword"),
+                           (ui.CUSTOMER, "", "")]:
+        session, note, *_ = ui.sign_in(role, user, pw)
+        assert session is None and note, (role, user, pw)
+
+
+def test_demo_accounts_fill_in_only_demo_passwords(blender, monkeypatch):
+    assert ui.fill_account(ui.CUSTOMER, "C001") == ("C001", config.CUSTOMER_PASSWORD)
+    monkeypatch.setattr(ui, "DEMO_LEAD_ID", "")
+    assert ui.demo_accounts(ui.STAFF) == []  # no demo token, no staff demo account
+    monkeypatch.setattr(ui, "DEMO_LEAD_ID", "lead-test")
+    monkeypatch.setattr(ui, "DEMO_LEAD_TOKEN", "test-token")
+    assert ui.demo_accounts(ui.STAFF) == [("Support lead (lead-test)", "lead-test")]
+    assert ui.fill_account(ui.STAFF, "lead-test") == ("lead-test", "test-token")
+    assert ui.fill_account(ui.STAFF, "lead-boss") == (gr.skip(), gr.skip())
+    assert len(ui.demo_accounts(ui.CUSTOMER)) == 6
+
+
+def test_handlers_need_the_right_session(blender):
+    emily = signed_in(ui.CUSTOMER, "C002", config.CUSTOMER_PASSWORD)
+    with pytest.raises(gr.Error):
+        ui.show_pending(None, {"text": "order 4471 cracked", "files": []}, [])
+    assert ui.load_queue(emily)[:2] == ("", [])
+    assert ui.show_review(emily, "T-0123456789") == ("Pick a ticket to review it here.", [])
+    with pytest.raises(gr.Error):
+        ui.decide(emily, "T-0123456789", "approve")
+    with pytest.raises(gr.Error):
+        ui.reset(emily)
+    with pytest.raises(gr.Error):
+        ui.decide(signed_in(ui.STAFF, "lead-test", "test-token"), None, "approve")
+
+
 def test_full_approval_flow_with_a_photo(blender, tmp_path):
-    history = {}
+    emily = signed_in(ui.CUSTOMER, "C002", config.CUSTOMER_PASSWORD)
+    lead = signed_in(ui.STAFF, "lead-test", "test-token")
     upload = photo(tmp_path)
-    chat, box, pending = ui.show_pending("C002", {"text": "  my blender from order 4471 arrived cracked  ",
-                                                   "files": [upload]}, history)
+    chat, box, pending = ui.show_pending(emily, {"text": "  my blender from order 4471 arrived cracked  ",
+                                                 "files": [upload]}, [])
     assert box == {"text": "", "files": []}
     assert pending["text"] == "my blender from order 4471 arrived cracked"
     assert chat[-1]["metadata"]["status"] == "pending"
 
-    history, chat = ui.send("C002", pending, history)
-    user, answer = chat
+    history, chat = ui.send(emily, pending, [])
+    user, steps, answer = chat
     assert user["content"][1]["path"].endswith("photo-1.jpg")  # our name, not the uploaded one
+    assert steps["metadata"]["title"] == "How the agent handled this"
+    assert "Paused for approval" in steps["content"] and "(refund agent," in steps["content"]
     assert "Waiting for a support lead" in answer["content"] and "Rs 6,499" in answer["content"]
 
-    note, rows, pick = ui.load_queue("test-token")
+    note, rows, pick = ui.load_queue(lead)
     assert len(rows) == 1 and rows[0][3] == "Rs 6,499" and rows[0][5] == 1
-    details, photos = ui.show_review("test-token", pick.value)
-    assert "Rs 6,499 refund" in details and "1 photo(s)" in details
+    details, photos = ui.show_review(lead, pick.value)
+    assert "Rs 6,499 refund" in details and "1 photo(s)" in details and "What the agent did" in details
     assert [Path(p).name for p in photos] == ["photo-1.jpg"]
 
-    done, *_ = ui.decide("test-token", pick.value, "approve")
+    done, *_ = ui.decide(lead, pick.value, "approve")
     assert "Refunded after approval" in done
 
-    history, chat = ui.check_again("C002", history)
-    assert "Refunded after approval" in chat[1]["content"]
-    assert "5-7 business days" in chat[1]["content"]
-    assert chat[2]["metadata"]["title"] == "Policy sections cited"
+    history, chat = ui.check_again(emily, history)
+    assert "Refunded Rs 6,499" in chat[1]["content"] and "after lead-test approved it" in chat[1]["content"]
+    assert "Refunded after approval" in chat[2]["content"] and "5-7 business days" in chat[2]["content"]
+    assert chat[3]["metadata"]["title"] == "Policy sections cited"
+
+
+def test_follow_up_ticket_gets_the_earlier_photos(blender, tmp_path):
+    first = ui.save_photos("T-aaa", ui.check_photos([photo(tmp_path, "a.png", "PNG")]))
+    second = ui.save_photos("T-bbb", ui.check_photos([photo(tmp_path)]), carry_from="T-aaa")
+    assert [Path(p).name for p in first] == ["photo-1.png"]
+    assert [Path(p).name for p in second] == ["photo-2.jpg"]  # what this message showed
+    assert [Path(p).name for p in ui.photos_for("T-bbb")] == ["photo-1.png", "photo-2.jpg"]  # what the lead sees
 
 
 def test_only_real_images_get_through(blender, tmp_path):
+    emily = {"role": "customer", "id": "C002"}
     fake = tmp_path / "damage.jpg"
     fake.write_text("not a picture")
     with pytest.raises(gr.Error):
-        ui.show_pending("C002", {"text": "cracked jar, order 4471", "files": [str(fake)]}, {})
+        ui.show_pending(emily, {"text": "cracked jar, order 4471", "files": [str(fake)]}, [])
     with pytest.raises(gr.Error):
-        ui.show_pending("C002", {"text": "cracked", "files": [photo(tmp_path, f"p{i}.png", "PNG") for i in range(6)]}, {})
+        ui.show_pending(emily, {"text": "cracked", "files": [photo(tmp_path, f"p{i}.png", "PNG") for i in range(6)]}, [])
     with pytest.raises(gr.Error):
-        ui.show_pending("C002", {"text": "   ", "files": [photo(tmp_path)]}, {})
+        ui.show_pending(emily, {"text": "   ", "files": [photo(tmp_path)]}, [])
     with pytest.raises(ValueError):
         ui.ticket_folder("../../etc")
-
-
-def test_lead_side_needs_a_good_token(blender):
-    assert "Enter your lead token" in ui.load_queue("")[0]
-    assert "isn't valid" in ui.load_queue("wrong")[0]
-    assert ui.show_review("wrong", "T-0123456789") == ("", [])
-    with pytest.raises(gr.Error):
-        ui.decide("test-token", None, "approve")
-    with pytest.raises(gr.Error):
-        ui.reset("wrong")
 
 
 def test_model_failure_shows_a_message_not_a_crash(blender, monkeypatch):
     def boom(*_):
         raise RuntimeError("rate limit")
     monkeypatch.setattr(blender, "create", boom)
-    history, chat = ui.send("C002", {"text": "order 4471 cracked", "photos": []}, {})
+    history, chat = ui.send({"role": "customer", "id": "C002"}, {"text": "order 4471 cracked", "photos": []}, [])
     assert chat[-1]["content"] == ui.NOT_SENT
 
 
-def test_reset_clears_chats_photos_and_gone_tickets_say_so(blender, tmp_path):
-    _, _, pending = ui.show_pending("C002", {"text": "order 4471 cracked", "files": [photo(tmp_path)]}, {})
-    history, _ = ui.send("C002", pending, {})
-    blender.reset("test-token")
-    history, chat = ui.check_again("C002", history)
+def test_reset_wipes_photos_and_gone_tickets_say_so(blender, tmp_path):
+    emily = {"role": "customer", "id": "C002"}
+    lead = {"role": "staff", "id": "lead-test", "token": "test-token"}
+    _, _, pending = ui.show_pending(emily, {"text": "order 4471 cracked", "files": [photo(tmp_path)]}, [])
+    history, _ = ui.send(emily, pending, [])
+    note, *_ = ui.reset(lead)
+    assert note == "Demo data reset." and not ui.PHOTO_DIR.exists()
+    history, chat = ui.check_again(emily, history)
     assert "demo data was reset" in chat[-1]["content"]
 
-    note, history, chat, *_ = ui.reset("test-token")
-    assert history == {} and chat == []
-    assert not ui.PHOTO_DIR.exists()
+
+def test_signing_out_clears_the_chat(blender):
+    emily = signed_in(ui.CUSTOMER, "C002", config.CUSTOMER_PASSWORD)
+    history, _ = ui.send(emily, {"text": "order 4471 cracked", "photos": []}, [])
+    assert history
+    session, note, password, *views = ui.sign_out()
+    assert session is None and views[-1] == [] and views[-2] == []
+    assert "**4471**" in ui.customer_card("C002") and "waits for a support lead" in ui.customer_card("C002")
+    assert "4471" in ui.use_sample(emily)["text"]
 
 
-def test_switching_customer_keeps_each_chat(blender):
-    history, _ = ui.send("C002", {"text": "order 4471 cracked", "photos": []}, {})
-    chat, card = ui.switch_customer("C001", history)
-    assert chat == [] and "**4472**" in card
-    chat, card = ui.switch_customer("C002", history)
-    assert len(chat) >= 2 and "Blender" in card
-    assert "4471" in ui.use_sample("C002")["text"]
+def test_guide_and_diagram_cover_everything(blender):
+    rows = ui.guide_rows()
+    assert len(rows) == 13 and all(r[-1] for r in rows)  # every seeded order says what it shows
+    nodes = set(blender.app.graph.get_graph().nodes) - {"__start__", "__end__"}
+    assert nodes and all(name in ui.DIAGRAM for name in nodes)  # the drawing can't drift from the graph
 
 
 def test_ui_builds(blender):
