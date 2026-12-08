@@ -39,7 +39,11 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
         raise UnknownCustomer(customer_id)
     ticket_id = ticket_id or new_ticket_id()
     files = list(attachments or [])
-    earlier = _open_question(graph, conn, customer_id)
+    latest = _latest_recent(conn, customer_id)
+    # every message is its own ticket, so each decision and approval stays separate. messages close
+    # together share one conversation reference though, that's the number the customer sees
+    conversation = (latest["conversation_id"] or latest["ticket_id"]) if latest else ticket_id
+    earlier = _open_question(graph, latest)
     if earlier:
         # the agent just asked this customer for something, so this message is the answer.
         # read it together with the original request, photos included
@@ -49,8 +53,8 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
     # pii is masked here, before the graph, so raw phone numbers never land in state, checkpoints or traces
     state = {"ticket_id": ticket_id, "customer_id": customer_id, "region": row["region"],
              "attachments": files, **prepare(message)}
-    conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, follow_up_of) VALUES (?, ?, 'open', ?)",
-                 (ticket_id, customer_id, earlier))
+    conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, follow_up_of, conversation_id) "
+                 "VALUES (?, ?, 'open', ?, ?)", (ticket_id, customer_id, earlier, conversation))
     conn.commit()
     graph.invoke(state, _config(ticket_id))
     return _sync(graph, conn, ticket_id, trace_dir)
@@ -79,12 +83,17 @@ def pending_approvals(graph, conn) -> list[dict]:
     return [_view(graph, r["ticket_id"], dict(r)) for r in rows]
 
 
-def _open_question(graph, conn, customer_id: str) -> str | None:
-    # only the customer's latest ticket, only if it ended by asking them something, and only recently
-    row = conn.execute("SELECT ticket_id, outcome, created_at >= datetime('now', ?) AS recent FROM tickets "
-                       "WHERE customer_id = ? ORDER BY rowid DESC LIMIT 1",
+def _latest_recent(conn, customer_id: str):
+    # the customer's newest ticket, if it's recent enough to count as the same conversation
+    row = conn.execute("SELECT ticket_id, conversation_id, outcome, created_at >= datetime('now', ?) AS recent "
+                       "FROM tickets WHERE customer_id = ? ORDER BY rowid DESC LIMIT 1",
                        (f"-{config.FOLLOW_UP_MINUTES} minutes", customer_id)).fetchone()
-    if row is None or row["outcome"] != "ask_for_info" or not row["recent"]:
+    return row if row is not None and row["recent"] else None
+
+
+def _open_question(graph, row) -> str | None:
+    # only if the latest ticket ended by asking them something
+    if row is None or row["outcome"] != "ask_for_info":
         return None
     # a long back and forth stops being one request, start fresh instead
     if len(graph.get_state(_config(row["ticket_id"])).values.get("message", "")) > 3000:

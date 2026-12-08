@@ -6,6 +6,7 @@ this process, which is how it runs on a hugging face space.
 
     python ui/app.py
 """
+import html
 import logging
 import os
 import re
@@ -76,7 +77,6 @@ SCENARIOS = {
     4482: "Arrived damaged, refunded straight away with Canada terms cited.",
     4483: "Arrived damaged, waits for a support lead. The BlendPro warranty doesn't cover it, it's past 7 days.",
 }
-GUIDE_HEADERS = ["Account", "Order", "Product", "Price", "What to expect"]
 
 OUTCOME_LABEL = {
     "auto_refund": "Refunded", "refund_after_approval": "Refunded after approval",
@@ -147,33 +147,106 @@ HOW_IT_WORKS = """
 Every reply in the chat has a **How the agent handled this** panel with these steps for that ticket.
 """
 
-THEME = gr.themes.Default(primary_hue="indigo", neutral_hue="slate", radius_size="md").set(
-    body_background_fill="*neutral_50", block_shadow="none", block_border_width="1px")
+THEME = gr.themes.Base(primary_hue="indigo", neutral_hue="slate", radius_size="lg",
+                       font=[gr.themes.GoogleFont("Inter"), "ui-sans-serif", "system-ui", "sans-serif"]).set(
+    body_background_fill="*neutral_50", body_background_fill_dark="*neutral_950",
+    block_background_fill="white", block_background_fill_dark="*neutral_900",
+    block_border_color="*neutral_200", block_border_color_dark="*neutral_800",
+    block_shadow="0 1px 2px rgba(15,23,42,.05)", block_shadow_dark="none",
+    background_fill_secondary="*neutral_50", background_fill_secondary_dark="*neutral_800",
+    input_background_fill="white", input_background_fill_dark="*neutral_950",
+    input_border_width="1px", input_border_color="*neutral_300", input_border_color_dark="*neutral_700",
+    button_primary_background_fill="*primary_600", button_primary_background_fill_hover="*primary_700",
+    button_primary_text_color="white")
 
+# colours are set for light, then lifted for dark mode, so badges stay readable in both
 CSS = """
-.gradio-container { max-width: 1180px !important; margin: 0 auto !important; }
-#brand { display: flex; align-items: center; justify-content: space-between; gap: 16px;
-         padding: 18px 4px 14px; border-bottom: 1px solid var(--border-color-primary); }
-#brand .name { font-size: 1.4rem; font-weight: 600; color: var(--body-text-color); }
-#brand .sub { font-size: .92rem; color: var(--body-text-color-subdued); margin-top: 2px; }
-#brand .tag { font-size: .78rem; padding: 4px 12px; border-radius: 999px; white-space: nowrap;
-              background: var(--color-accent-soft); color: var(--color-accent); font-weight: 600; }
-.muted, .muted p { color: var(--body-text-color-subdued) !important; font-size: .88rem !important; }
-#foot { text-align: center; padding: 12px 0 4px; }
+.gradio-container { width: 100% !important; max-width: 1120px !important; margin: 0 auto !important; }
+/* same width signed in or out, so the top bar doesn't jump around */
+.gradio-container .main, .gradio-container .wrap, .gradio-container .contain { width: 100% !important; }
+.center-row { align-items: center !important; }
+#topbar { align-items: center; padding: 12px 2px; margin-bottom: 6px; border-bottom: 1px solid var(--border-color-primary); }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand .mark { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-weight: 700;
+               color: #fff; background: linear-gradient(135deg, #6366f1, #4338ca); }
+.brand .name { font-weight: 650; font-size: 1.02rem; color: var(--body-text-color); line-height: 1.25; }
+.brand .sub { font-size: .8rem; color: var(--body-text-color-subdued); }
+.brand .demo { margin-left: 6px; font-size: .7rem; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+               background: var(--color-accent-soft); color: var(--color-accent); }
+.who { text-align: right; line-height: 1.25; }
+.who .who-name { font-weight: 600; font-size: .9rem; color: var(--body-text-color); }
+.who .who-sub { font-size: .78rem; color: var(--body-text-color-subdued); }
+
+#login-view { max-width: 430px; margin: 6vh auto 0 !important; }
+#login-card { padding: 26px 26px 18px !important; border-radius: 16px !important;
+              background: var(--block-background-fill) !important; border: 1px solid var(--border-color-primary) !important;
+              box-shadow: 0 8px 24px rgba(15,23,42,.06) !important; }
+.dark #login-card { box-shadow: none !important; }
+.login-head h2 { font-size: 1.35rem; font-weight: 650; margin: 0; color: var(--body-text-color); }
+.login-head p { margin: 4px 0 4px; font-size: .9rem; color: var(--body-text-color-subdued); }
+.login-note p { color: #dc2626 !important; font-size: .85rem !important; margin: 0; }
+.dark .login-note p { color: #f87171 !important; }
+.fine p, .fine { text-align: center; font-size: .78rem !important; color: var(--body-text-color-subdued) !important; }
+
+.muted, .muted p { color: var(--body-text-color-subdued) !important; font-size: .84rem !important; }
+.section-title { font-weight: 650; font-size: 1rem; color: var(--body-text-color); }
+.section-sub { font-size: .84rem; color: var(--body-text-color-subdued); margin-top: 2px; }
+
+.profile { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 650;
+          background: var(--color-accent-soft); color: var(--color-accent); }
+.pname { font-weight: 600; color: var(--body-text-color); }
+.psub { font-size: .8rem; color: var(--body-text-color-subdued); }
+.label { font-size: .7rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+         color: var(--body-text-color-subdued); margin: 0 0 8px; }
+.order { border: 1px solid var(--border-color-primary); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px;
+         background: var(--background-fill-secondary); }
+.order-top { display: flex; justify-content: space-between; align-items: center; }
+.oid { font-weight: 600; font-size: .9rem; color: var(--body-text-color); }
+.ostatus { font-size: .7rem; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+           background: var(--background-fill-primary); color: var(--body-text-color-subdued);
+           border: 1px solid var(--border-color-primary); }
+.oprod { font-size: .86rem; margin-top: 3px; color: var(--body-text-color); }
+.ometa { font-size: .78rem; color: var(--body-text-color-subdued); }
+.ohint { font-size: .76rem; color: var(--body-text-color-subdued); margin-top: 7px; padding-top: 7px;
+         border-top: 1px dashed var(--border-color-primary); }
+
+.badge { display: inline-block; font-size: .74rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
+.b-ok { background: rgba(16,185,129,.13); color: #047857; }
+.b-wait { background: rgba(245,158,11,.16); color: #b45309; }
+.b-info { background: rgba(99,102,241,.13); color: #4338ca; }
+.b-no { background: rgba(239,68,68,.12); color: #b91c1c; }
+.b-hand { background: rgba(100,116,139,.16); color: #334155; }
+.dark .b-ok { color: #6ee7b7; } .dark .b-wait { color: #fcd34d; } .dark .b-info { color: #c7d2fe; }
+.dark .b-no { color: #fca5a5; } .dark .b-hand { color: #cbd5e1; }
+.ref { font-size: .74rem; color: var(--body-text-color-subdued); }
+
 #chat .message.component { width: fit-content !important; max-width: 340px !important; }
 #chat .image-container img { max-height: 200px !important; width: auto !important; max-width: 100% !important;
                              object-fit: contain; }
+#foot { text-align: center; padding: 14px 0 4px; }
 """
 
 BRAND = """
-<div id="brand">
+<div class="brand">
+  <div class="mark">H</div>
   <div>
-    <div class="name">HomeNest Support</div>
-    <div class="sub">Refund agent with policy checks and human approval</div>
+    <div class="name">HomeNest Support <span class="demo">Demo</span></div>
+    <div class="sub">Refunds with policy checks and human approval</div>
   </div>
-  <span class="tag">Demo, synthetic data</span>
 </div>
 """
+
+LOGIN_HEAD = """
+<div class="login-head">
+  <h2>Sign in</h2>
+  <p>Get help with a HomeNest order, or review refunds as support staff.</p>
+</div>
+"""
+
+# badge colour per outcome. anything denied is red, waiting is amber
+BADGE = {"auto_refund": "ok", "refund_after_approval": "ok", "ask_for_info": "info", "info_only": "info",
+         "escalate": "hand", "refuse": "no", "refund_rejected_by_lead": "no"}
 
 
 @cache
@@ -250,14 +323,20 @@ def status_label(t: dict) -> str:
 
 
 def ticket_markdown(t: dict) -> str:
-    parts = [f"**{status_label(t)}**"]
+    if t["status"] == "awaiting_approval":
+        kind = "wait"
+    else:
+        outcome = t.get("outcome") or ""
+        kind = BADGE.get(outcome, "no" if outcome.startswith("deny") else "hand")
+    parts = [f'<span class="badge b-{kind}">{status_label(t)}</span>']
     if t["status"] == "awaiting_approval":
         amount = t["approval_request"]["amount_inr"]
         parts.append(f"Your refund of Rs {amount:,} is above Rs 5,000, so a support lead checks it before any money "
                      "moves. In this demo you can be that lead: sign out and sign in as support staff.")
     if t.get("reply"):
         parts.append(t["reply"])
-    parts.append(f"_Ticket {t['ticket_id']}_")
+    # one reference for the whole conversation, even though each message is its own ticket inside
+    parts.append(f'<span class="ref">Reference {t.get("conversation_id") or t["ticket_id"]}</span>')
     return "\n\n".join(parts)
 
 
@@ -305,21 +384,20 @@ def customer_card(cid: str) -> str:
     person = next((p for p in customers() if p["customer_id"] == cid), None)
     if person is None:
         return ""
-    lines = [f"**{person['name']}**, {region(person['region'])}", "", "**Your orders**"]
+    esc = html.escape
+    initials = "".join(w[0] for w in person["name"].split()[:2]).upper()
+    orders = []
     for o in person["orders"]:
         hint = SCENARIOS.get(int(o["order_id"]), "")
-        lines.append(f"- **{o['order_id']}** {o['product']}  \n  Rs {o['amount_inr']:,}, {o['status']}"
-                     + (f"  \n  _{hint}_" if hint else ""))
-    return "\n".join(lines)
-
-
-def guide_rows() -> list[list]:
-    rows = []
-    for p in customers():
-        for o in p["orders"]:
-            rows.append([f"{p['customer_id']} {p['name']} ({region(p['region'])})", o["order_id"], o["product"],
-                         f"Rs {o['amount_inr']:,}", SCENARIOS.get(int(o["order_id"]), "")])
-    return rows
+        orders.append(
+            f'<div class="order"><div class="order-top"><span class="oid">Order {o["order_id"]}</span>'
+            f'<span class="ostatus">{esc(str(o["status"]).capitalize())}</span></div>'
+            f'<div class="oprod">{esc(o["product"])}</div><div class="ometa">Rs {o["amount_inr"]:,}</div>'
+            + (f'<div class="ohint">Demo: {esc(hint)}</div>' if hint else "") + "</div>")
+    return (f'<div class="profile"><div class="avatar">{esc(initials)}</div><div>'
+            f'<div class="pname">{esc(person["name"])}</div>'
+            f'<div class="psub">Customer {esc(cid)}, {esc(region(person["region"]))}</div></div></div>'
+            f'<div class="label">Your orders</div>{"".join(orders)}')
 
 
 # sign in
@@ -350,12 +428,14 @@ def views(session: dict | None) -> tuple:
     is_customer = bool(session) and session["role"] == "customer"
     is_staff = bool(session) and session["role"] == "staff"
     if is_customer:
-        who = f"Signed in as **{session['name']}**, customer {session['id']}, {region(session['region'])}"
+        who = (f'<div class="who"><div class="who-name">{html.escape(session["name"])}</div>'
+               f'<div class="who-sub">Customer {session["id"]}, {region(session["region"])}</div></div>')
     elif is_staff:
-        who = f"Signed in as **{session['id']}**, support staff"
+        who = (f'<div class="who"><div class="who-name">{html.escape(session["id"])}</div>'
+               '<div class="who-sub">Support staff</div></div>')
     else:
         who = ""
-    return (gr.Column(visible=not session), gr.Column(visible=bool(session)), who,
+    return (gr.Column(visible=not session), gr.Column(visible=bool(session)), who, gr.Button(visible=bool(session)),
             gr.Tab(visible=is_customer), gr.Tab(visible=is_staff), gr.Tabs(selected="chat" if is_customer else "queue"),
             customer_card(session["id"]) if is_customer else "", [], [])
 
@@ -524,49 +604,41 @@ def reset(session: dict | None):
 
 def build_ui() -> gr.Blocks:
     with gr.Blocks(title="HomeNest Support", analytics_enabled=False) as demo:
-        gr.HTML(BRAND, js_on_load=None)
         session = gr.State(None)
         history = gr.State([])
         pending = gr.State(None)
 
-        with gr.Column(visible=True) as login_view:
-            with gr.Row(equal_height=False):
-                with gr.Column(scale=2, min_width=300, variant="panel"):
-                    gr.Markdown("### Sign in")
-                    role = gr.Radio([CUSTOMER, STAFF], value=CUSTOMER, label="I am")
-                    account = gr.Dropdown(choices=demo_accounts(CUSTOMER), value=None, label="Demo account",
-                                          info="Pick one and the ID and password fill in.")
-                    user_id = gr.Textbox(label="Customer ID", placeholder="like C002")
-                    password = gr.Textbox(label="Password", type="password")
-                    login_btn = gr.Button("Sign in", variant="primary")
-                    login_note = gr.Markdown()
-                with gr.Column(scale=3):
-                    gr.Markdown("### Demo accounts and what each order shows")
-                    gr.Dataframe(value=guide_rows(), headers=GUIDE_HEADERS, interactive=False, wrap=True,
-                                 column_widths=["20%", "9%", "19%", "11%", "41%"])
-                    gr.Markdown("Every customer uses the same demo password. Damage refunds need a photo, so "
-                                "attach any picture of the item. Refunds above Rs 5,000 wait for a support "
-                                "lead: send one as a customer, then sign in as support staff to approve or reject it.",
-                                elem_classes="muted")
+        with gr.Row(elem_id="topbar", equal_height=True):
+            gr.HTML(BRAND, js_on_load=None, padding=False, container=False, scale=1)
+            who = gr.HTML("", js_on_load=None, padding=False, container=False, scale=0, min_width=220)
+            signout_btn = gr.Button("Sign out", size="sm", variant="secondary", scale=0, min_width=96, visible=False)
+
+        with gr.Column(visible=True, elem_id="login-view") as login_view:
+            with gr.Column(variant="panel", elem_id="login-card"):
+                gr.HTML(LOGIN_HEAD, js_on_load=None, padding=False, container=False)
+                role = gr.Radio([CUSTOMER, STAFF], value=CUSTOMER, show_label=False, container=False)
+                account = gr.Dropdown(choices=demo_accounts(CUSTOMER), value=None, label="Demo account",
+                                      info="Pick one to fill in the ID and password.")
+                user_id = gr.Textbox(label="Customer ID", placeholder="like C002")
+                password = gr.Textbox(label="Password", type="password")
+                login_btn = gr.Button("Sign in", variant="primary")
+                login_note = gr.Markdown(elem_classes="login-note")
+            gr.Markdown("Demo app. Every customer, order and policy here is synthetic.", elem_classes="fine")
 
         with gr.Column(visible=False) as app_view:
-            with gr.Row(equal_height=True):
-                who = gr.Markdown()
-                signout_btn = gr.Button("Sign out", size="sm", scale=0, min_width=110)
             with gr.Tabs() as tabs:
                 with gr.Tab("Chat", id="chat", visible=False) as chat_tab:
                     with gr.Row(equal_height=False):
-                        with gr.Column(scale=1, min_width=260):
-                            card = gr.Markdown()
-                            sample_btn = gr.Button("Use a sample message", size="sm")
-                            refresh_btn = gr.Button("Refresh status", size="sm")
-                            gr.Markdown("If the agent asks you something, just answer in your next message, "
-                                        "it's read together with the first one. Each reply shows how the agent "
-                                        "handled it. That's for the demo, a real customer wouldn't see it.",
-                                        elem_classes="muted")
+                        with gr.Column(scale=1, min_width=270):
+                            card = gr.HTML("", js_on_load=None, padding=False, container=False)
+                            sample_btn = gr.Button("Use a sample message", size="sm", variant="secondary")
+                            refresh_btn = gr.Button("Refresh status", size="sm", variant="secondary")
+                            gr.Markdown("If the agent asks you something, just answer in your next message. "
+                                        "Each reply shows how the agent handled it. That's for the demo, a real "
+                                        "customer wouldn't see it.", elem_classes="muted")
                         with gr.Column(scale=3):
-                            chat = gr.Chatbot(height=560, layout="bubble", feedback_options=None, show_label=False,
-                                              elem_id="chat", buttons=["copy"], allow_file_downloads=False,
+                            chat = gr.Chatbot(height=580, layout="bubble", feedback_options=None, show_label=False,
+                                              elem_id="chat", buttons=[], allow_file_downloads=False,
                                               placeholder="**How can we help?**\n\nTell us what went wrong with "
                                                           "your order. Attach photos if it arrived damaged.")
                             box = gr.MultimodalTextbox(file_types=["image"], file_count="multiple", sources=["upload"],
@@ -574,21 +646,23 @@ def build_ui() -> gr.Blocks:
                                                        show_label=False, max_plain_text_length=2000)
 
                 with gr.Tab("Approval queue", id="queue", visible=False) as queue_tab:
-                    gr.Markdown("Refunds above Rs 5,000 wait here. The agent has already checked eligibility and the "
-                                "amount. You decide whether the money moves.", elem_classes="muted")
-                    with gr.Row(equal_height=True):
-                        queue_note = gr.Markdown()
-                        load_btn = gr.Button("Refresh queue", size="sm", scale=0, min_width=140)
+                    with gr.Row(equal_height=False, elem_classes="center-row"):
+                        gr.HTML('<div class="section-title">Refunds waiting for approval</div>'
+                                '<div class="section-sub">Refunds above Rs 5,000 stop here. The agent has already '
+                                'checked eligibility and the amount. You decide whether the money moves.</div>',
+                                js_on_load=None, padding=False, container=False, scale=1)
+                        load_btn = gr.Button("Refresh", size="sm", variant="secondary", scale=0, min_width=100)
+                    queue_note = gr.Markdown()
                     queue = gr.Dataframe(headers=QUEUE_HEADERS, value=[], interactive=False, wrap=True)
                     with gr.Row(equal_height=False):
-                        with gr.Column(scale=2):
+                        with gr.Column(scale=2, variant="panel"):
                             pick = gr.Dropdown(choices=[], label="Review ticket")
                             details = gr.Markdown("Pick a ticket to review it here.")
                             with gr.Row():
                                 approve_btn = gr.Button("Approve refund", variant="primary")
                                 reject_btn = gr.Button("Reject", variant="stop")
                             result = gr.Markdown()
-                        with gr.Column(scale=3):
+                        with gr.Column(scale=3, variant="panel"):
                             photos = gr.Gallery(label="Customer photos", columns=3, height=320, object_fit="contain",
                                                 interactive=False, buttons=["fullscreen"], fit_columns=False)
                     with gr.Accordion("Demo tools", open=False):
@@ -600,15 +674,15 @@ def build_ui() -> gr.Blocks:
                     gr.Markdown(DIAGRAM)
                     gr.Markdown(HOW_IT_WORKS)
 
-        gr.Markdown(f"All customers, orders and policies are synthetic. Money rules are enforced in code, "
-                    f"and every reply is checked against the database before it's sent. "
-                    f"[Source on GitHub]({REPO_URL})", elem_id="foot", elem_classes="muted")
+        gr.Markdown(f"Money rules are enforced in code, and every reply is checked against the database before "
+                    f"it's sent. [Source on GitHub]({REPO_URL})", elem_id="foot", elem_classes="muted")
 
         queue_outputs = [queue_note, queue, pick]
-        view_outputs = [login_view, app_view, who, chat_tab, queue_tab, tabs, card, chat, history]
+        view_outputs = [login_view, app_view, who, signout_btn, chat_tab, queue_tab, tabs, card, chat, history]
 
-        role.change(pick_role, role, [account, user_id, password, login_note])
-        account.change(fill_account, [role, account], [user_id, password])
+        # instant lookups, so they skip the queue and the fields fill in before anyone can click sign in
+        role.change(pick_role, role, [account, user_id, password, login_note], queue=False)
+        account.change(fill_account, [role, account], [user_id, password], queue=False)
         for trigger in (login_btn.click, password.submit):
             trigger(sign_in, [role, user_id, password], [session, login_note, password, *view_outputs]) \
                 .then(load_queue, session, queue_outputs)

@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS tickets (
     status      TEXT NOT NULL CHECK (status IN ('open', 'awaiting_approval', 'closed')),
     outcome     TEXT,
     follow_up_of TEXT,
+    conversation_id TEXT,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -73,7 +74,9 @@ def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
-    # dbs made before follow-ups existed don't have the column yet
-    if "follow_up_of" not in {r["name"] for r in conn.execute("PRAGMA table_info(tickets)")}:
-        conn.execute("ALTER TABLE tickets ADD COLUMN follow_up_of TEXT")
+    # dbs made before these columns existed don't have them yet
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(tickets)")}
+    for column in ("follow_up_of", "conversation_id"):
+        if column not in have:
+            conn.execute(f"ALTER TABLE tickets ADD COLUMN {column} TEXT")
     return conn
