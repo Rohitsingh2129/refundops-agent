@@ -13,6 +13,18 @@ from pathlib import Path
 
 import gradio as gr
 
+try:
+    # only installed on hugging face spaces. zerogpu won't start the app unless this package is loaded
+    # and at least one function is marked for the gpu, even though nothing here uses a gpu
+    import spaces
+except ImportError:
+    spaces = None
+
+if spaces is not None:
+    @spaces.GPU
+    def gpu_placeholder() -> None:
+        pass
+
 # the space runs this file from the repo root but only puts ui/ on the path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
