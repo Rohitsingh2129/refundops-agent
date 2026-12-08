@@ -62,5 +62,7 @@ def lead_for(token: str) -> str | None:
 def list_customers(conn: sqlite3.Connection) -> list[dict]:
     # demo login screen needs the list. a real app would have proper accounts instead
     rows = conn.execute("SELECT customer_id, name, region FROM customers ORDER BY customer_id").fetchall()
-    orders = conn.execute("SELECT order_id, customer_id FROM orders ORDER BY order_id").fetchall()
-    return [{**dict(r), "orders": [o["order_id"] for o in orders if o["customer_id"] == r["customer_id"]]} for r in rows]
+    orders = conn.execute("""SELECT o.order_id, o.customer_id, p.name AS product, o.amount_inr, o.status
+                             FROM orders o JOIN products p USING (product_id) ORDER BY o.order_id""").fetchall()
+    return [{**dict(r), "orders": [{k: o[k] for k in ("order_id", "product", "amount_inr", "status")}
+                                   for o in orders if o["customer_id"] == r["customer_id"]]} for r in rows]
