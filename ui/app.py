@@ -137,28 +137,28 @@ HOW_IT_WORKS = """
 
 | Step | Who | What it does |
 |---|---|---|
-| Input guard | code | Masks emails and phone numbers before any model sees them, and flags text that tries to give the AI orders. |
-| intake | small LLM | Turns the message into a fixed shape: request type, order number, reason. It decides nothing. |
-| Routing | code | Picks the path from that shape. A message about an order with no number gets a list of the customer's own orders. |
-| chat | small LLM | A hello, a thank you, or something outside support gets a short reply. No lookups and no tools on this path. |
-| policy | code + small LLM | A general question ("how long do refunds take?") is answered from the customer policies only, with citations. Internal documents are never searched. |
+| Input guard | code | Hides emails and phone numbers before any model sees them, and flags text that tries to give the AI orders. |
+| intake | small LLM | Sorts the message: what kind of request, which order, what went wrong. It doesn't decide anything. |
+| Routing | code | Picks the path from that. A message about an order with no number gets a list of the customer's own orders. |
+| chat | small LLM | A hello, a thanks or something off topic gets a short reply. No lookups and no tools here. |
+| policy | code + small LLM | General questions ("how long do refunds take?") are answered from the customer policies only, with citations. Internal docs are never searched. |
 | gather | code | Looks the order up on this customer's account only, then runs the refund rules: 30 day window, sale items, delivery, Canada's 14 day damage deadline, photo. |
-| refund_agent | large LLM | Runs only for eligible orders. Searches the policy and asks for the refund. For a damaged item it first loads a short step by step skill; only the skill's name and one line sit in its prompt until then. A token budget hands the ticket to a person if it runs long. |
-| tools | code | The action guard checks every call the model makes: allowed tool, right customer, amount within what's refundable. Above Rs 5,000 the graph pauses for a support lead. |
+| refund_agent | large LLM | Only runs for eligible orders. Searches the policy and asks for the refund. For a damaged item it reads a short skill with the steps first. If it burns through its token budget, a person takes over. |
+| tools | code | The action guard checks every call: allowed tool, right customer, amount within what's refundable. Over Rs 5,000 the graph pauses for a support lead. |
 | messaging | small LLM | Writes the reply from the checked facts only. |
-| checker | code | Matches every refund claim, promise and citation in the reply against the database. If the second draft still fails, a safe template goes out and a person is flagged. |
+| checker | code | Checks every refund claim, promise and citation in the reply against the database. If the second draft still fails, a safe template goes out and a person gets flagged. |
 
-### Why it's built this way
+### Why it's built like this
 
-- **Money rules live in code.** The model can ask for a refund, the action guard decides if it runs.
-- **IDs come from the signed-in session, never from the model.** A customer can only ever see their own orders.
-- **Approval survives restarts.** A paused ticket is saved in a checkpoint database, so a lead can approve it hours later, and the refund is paid exactly once.
-- **Nothing unchecked reaches the customer.** A reply that promises a refund that doesn't exist, or a delivery date we have no data for, never gets sent.
-- **Talking isn't acting.** Greetings and policy questions take read-only paths, so a message that fools the classifier still can't move money.
-- **It remembers only what's safe to remember.** If you say how you'd like to be contacted (email or phone), later tickets know it. Nothing else is kept, never free text, and only under your own account.
-- **A backup model.** With `FALLBACK_MODEL` set, a call the main model fails on (an outage, a used-up quota, a bad key) goes to a second model and the ticket still finishes.
+- The model can ask for a refund, but code decides whether it happens.
+- Customer and order IDs come from the sign-in, never from the model, so you only ever see your own orders.
+- A paused ticket is saved, so a lead can approve it hours later and it still pays exactly once.
+- A reply that promises a refund that doesn't exist, or a delivery date we don't have, never goes out.
+- Greetings and policy questions take read-only paths, so a message that tricks the sorting step still can't move money.
+- The only thing it remembers is how you like to be contacted (email or phone), and only under your own account.
+- With a backup model set, a call that fails on the main model (an outage, a used-up quota, a bad key) goes to the backup and the ticket still finishes.
 
-Every reply in the chat has a **How the agent handled this** panel with these steps for that ticket.
+Every reply in the chat has a "How the agent handled this" panel with these steps for that ticket.
 """
 
 THEME = gr.themes.Base(primary_hue="indigo", neutral_hue="slate", radius_size="lg",
