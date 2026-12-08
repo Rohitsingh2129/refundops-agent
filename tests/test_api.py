@@ -1,4 +1,4 @@
-"""API tests: who can see and approve what. Runs on a temp sqlite db with the scripted model."""
+"""who can see and approve what, on a temp db with the scripted model"""
 import pytest
 from fastapi.testclient import TestClient
 

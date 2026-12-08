@@ -1,10 +1,10 @@
-"""Command line front door. Handy for demos and for poking at the graph without the UI.
+"""command line way in, handy for poking at the graph without the ui
 
-    python -m app.cli ask C002 "my blender from order 4471 arrived cracked" --photo
-    python -m app.cli queue
-    python -m app.cli approve T-1a2b3c4d5e --as lead-anita
-    python -m app.cli reject T-1a2b3c4d5e --as lead-anita --note "the photo shows wear, not transit damage"
-    python -m app.cli reset
+python -m app.cli ask C002 "my blender from order 4471 arrived cracked" --photo
+python -m app.cli queue
+python -m app.cli approve T-1a2b3c4d5e --as lead-anita
+python -m app.cli reject T-1a2b3c4d5e --as lead-anita --note "the photo shows wear, not transit damage"
+python -m app.cli reset
 """
 import argparse
 import json

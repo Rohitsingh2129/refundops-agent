@@ -1,10 +1,6 @@
-"""Serves the intake student on localhost for the app's optional fast path (course 4.1).
+"""serves the student on localhost for the app. ollama can't import qwen2, so it stays in transformers
 
-Ollama's importer takes Qwen3, Llama and Gemma safetensors but not Qwen2, and going through GGUF needs
-llama.cpp's converter. So the student stays in transformers and scores the labels exactly the way
-lora.evaluate measured it, which keeps its confidence meaning the same thing in the app as in the results.
-
-    lora/venv/Scripts/python.exe -m lora.serve          POST http://127.0.0.1:8765/classify {"text": "..."}
+    lora/venv/Scripts/python.exe -m lora.serve
 """
 import json
 import threading

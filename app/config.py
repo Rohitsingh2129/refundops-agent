@@ -1,4 +1,4 @@
-"""Settings, all read from env so the same code runs on my laptop and on the server."""
+"""settings, all from env so the same code runs on my laptop and on the server"""
 import os
 from pathlib import Path
 

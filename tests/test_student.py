@@ -1,4 +1,4 @@
-"""The optional student fast path for intake. The server is faked, the routing around it is real."""
+"""student fast path, the server is faked but the routing around it is real"""
 import httpx
 import pytest
 

@@ -1,4 +1,4 @@
-"""Input guardrail. Runs on the customer's text before any agent, trace or checkpoint sees it."""
+"""runs on the customer's text before any agent, trace or checkpoint sees it"""
 import re
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")

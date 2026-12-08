@@ -1,4 +1,4 @@
-"""Messaging agent: the only one that writes to the customer. No tools, it just explains what happened."""
+"""the only agent that writes to the customer, it just explains what happened. no tools"""
 import json
 
 from langchain_core.messages import HumanMessage

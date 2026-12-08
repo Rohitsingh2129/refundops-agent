@@ -1,7 +1,5 @@
-"""Follow-ups, the "which order?" question, honest status answers and the step trace.
-
-Started from a real bad chat on the demo: "i want refund", then "4473" on its own became a status
-question and the reply said the refund "will be processed shortly" when nothing was refunded.
+"""follow ups, the which order question and honest status answers. started from a real bad chat where
+4473 on its own turned into a status question
 """
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver

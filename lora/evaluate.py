@@ -1,7 +1,4 @@
-"""Student vs few-shot base model vs teacher, on the held-out test split and the golden set (course 4.1).
-
-Both small models are scored the same way: the log probability each gives every one of the 13 labels
-after the prompt, turned into a confidence with a softmax. No sampling, so a rerun gives the same numbers.
+"""student vs base model vs teacher. scores all 13 labels by log prob, no sampling, so reruns match
 
     lora/venv/Scripts/python.exe -m lora.evaluate
 """

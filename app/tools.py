@@ -1,7 +1,5 @@
-"""The tools the refund agent can ask for.
-
-The model only sees the visible arguments. Everything sensitive (who the customer is, the db,
-idempotency keys, who approved) rides in the hidden `rt` argument that our code fills in.
+"""tools the refund agent can ask for. the model only sees the visible args, anything sensitive rides in
+the hidden rt arg that our code fills in
 """
 import sqlite3
 from dataclasses import dataclass

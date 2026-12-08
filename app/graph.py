@@ -1,12 +1,5 @@
-"""The ticket graph.
-
-intake -> route -> gather (code looks up the order and its policies)
-       -> refund agent <-> guarded tools, only for eligible orders, pausing for a lead above Rs 5,000
-       -> finalize -> messaging -> checker -> done
-Greetings and general policy questions take short read-only routes (chat, policy) straight to messaging.
-
-The orchestration is code. The model only fills in the parts that need language: understanding
-the message, choosing tool calls, and writing the reply.
+"""the ticket graph. code does the routing and the lookups, the models only do the language bits:
+reading the message, picking tool calls and writing the reply
 """
 import json
 import operator

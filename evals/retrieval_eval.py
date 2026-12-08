@@ -1,7 +1,4 @@
-"""Scores policy search on evals/retrieval_set.jsonl: recall@k, MRR and forbidden-chunk leaks.
-
-Run: python -m evals.retrieval_eval
-"""
+"""scores policy search: recall@k, mrr and any leaked chunk. python -m evals.retrieval_eval"""
 import json
 import sys
 from pathlib import Path

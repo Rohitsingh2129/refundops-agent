@@ -1,4 +1,4 @@
-"""The code backstops around the intake model. The model side is covered by the golden eval."""
+"""the code backstops around the intake model, the model side is covered by the golden eval"""
 import pytest
 
 from app.agents import intake

@@ -1,7 +1,5 @@
-"""Small knowledge graph linking orders to the policies that apply to them.
-
-Plain vector search can't know that order 4471 is a BlendPro blender bought from Canada, so it
-needs both the BlendPro warranty and the Canada terms. Walking the graph does know that.
+"""small graph from orders to the policies that apply. vector search can't know 4471 is a BlendPro
+bought in Canada, this can
 """
 import sqlite3
 from functools import lru_cache

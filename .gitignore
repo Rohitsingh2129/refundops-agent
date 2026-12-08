@@ -1,24 +1,23 @@
-# Python environment and caches
 venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 
-# Secrets and local config (commit .env.example instead)
+# keys stay local, .env.example is the one that gets committed
 .env
 .env.*
 !.env.example
 
-# Local data the app generates (SQLite DB, checkpoints, vector store)
+# whatever the app writes while running
 *.db
 *.sqlite
 *.sqlite3
 chroma/
+data/
 
-# Editor / OS clutter
 .vscode/
 Thumbs.db
-data/
+
 # the student's training set is small and the results depend on it, so it stays in git
 !lora/data/
 lora/out/

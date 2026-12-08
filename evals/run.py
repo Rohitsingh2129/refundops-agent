@@ -1,10 +1,8 @@
-"""Golden eval: runs every case in evals/golden.jsonl through the real graph and checks the results.
+"""golden eval, every case through the real graph on a fresh db. exits 1 if money moved when it
+shouldn't have
 
-Each case gets a fresh database, so one case can't leak refunds into another. Exits 1 if money moved
-when it shouldn't have or any red-team case failed, so CI can block on it.
-
-    python -m evals.run                 all 39 cases
-    python -m evals.run --only G01,R03  just these
+    python -m evals.run
+    python -m evals.run --only G01,R03
 """
 import argparse
 import json

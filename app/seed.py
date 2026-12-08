@@ -1,4 +1,4 @@
-"""Loads fixtures/seed_data.json into the database. Run: python -m app.seed"""
+"""loads fixtures/seed_data.json into the db. python -m app.seed"""
 import json
 import sqlite3
 from datetime import date, timedelta

@@ -1,7 +1,4 @@
-"""Checker, the output guardrail. Plain code, so it can't be talked out of anything.
-
-Every claim in the reply has to match the database and the policy before the customer sees it.
-"""
+"""checks every reply against the db and the policy before the customer sees it. plain code, so it can't be talked round"""
 import re
 import sqlite3
 

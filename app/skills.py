@@ -1,8 +1,5 @@
-"""Agent skills with progressive disclosure (course 3.3).
-
-A skill is a folder under skills/ with a SKILL.md: a name and a one line description up top, then the
-procedure. Only names and descriptions go in the agent's prompt. The procedure is read when the agent
-asks for it with load_skill, so a ticket that doesn't need it never carries it.
+"""skills are folders under skills/ with a SKILL.md. only the names and descriptions go in the prompt,
+the steps get read when the agent asks for them
 """
 import os
 from functools import cache

@@ -1,4 +1,4 @@
-"""Refund agent: the tool-calling loop. It proposes tool calls, the guard decides what actually runs."""
+"""the tool calling loop. the agent asks for tools, the guard decides what actually runs"""
 import json
 
 from langchain_core.messages import HumanMessage, SystemMessage

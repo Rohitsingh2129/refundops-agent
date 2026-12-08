@@ -1,7 +1,4 @@
-"""Ticket lifecycle on top of the graph: start, resume after a lead decides, read status.
-
-Shared by the CLI, the API and the evals so they all behave the same way.
-"""
+"""ticket lifecycle on top of the graph: start, resume after a lead decides, read status"""
 import json
 import uuid
 from pathlib import Path

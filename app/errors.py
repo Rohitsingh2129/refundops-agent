@@ -1,4 +1,4 @@
-"""Errors the company systems can raise."""
+"""errors the fake company systems can raise"""
 
 
 class OrderNotFound(Exception):

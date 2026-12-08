@@ -1,4 +1,4 @@
-"""Intake agent: reads the customer's message and turns it into a structured Case. Has no tools."""
+"""reads the message and turns it into a Case. no tools"""
 import re
 from typing import Literal
 

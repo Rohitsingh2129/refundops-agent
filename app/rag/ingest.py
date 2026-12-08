@@ -1,8 +1,4 @@
-"""Turns the policy markdown files into chunks for search.
-
-Only current, customer-facing docs get in. Internal and superseded docs never reach the index,
-so there's nothing to leak even if retrieval misbehaves.
-"""
+"""policy markdown into chunks. only current customer facing docs get in, so there's nothing internal to leak"""
 import re
 from pathlib import Path
 

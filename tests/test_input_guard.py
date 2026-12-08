@@ -1,4 +1,4 @@
-"""Input guard: PII masking and injection flags, both before anything reaches the model."""
+"""pii masking and injection flags"""
 from app.input_guard import prepare
 
 

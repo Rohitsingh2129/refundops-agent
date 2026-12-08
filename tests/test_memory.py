@@ -1,4 +1,4 @@
-"""Customer memory: C002 says they prefer email once, and their next ticket knows it. Nobody else's does."""
+"""C002 says they prefer email once and the next ticket knows. nobody else's does"""
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore

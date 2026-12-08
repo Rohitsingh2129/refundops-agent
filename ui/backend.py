@@ -1,9 +1,5 @@
-"""What the UI needs from the ticket service, two ways to get them.
-
-HttpBackend talks to the FastAPI app (docker compose, any host that runs both).
-LocalBackend runs the same ticket service inside the ui process, for hosts that only run the ui,
-like a hugging face space. Both enforce the same rules: customers only see their own tickets, and lead
-actions need a valid lead token. Login checks go through here too, so the password rules live in one place.
+"""two ways for the ui to reach the ticket service, over http to the api or in process on the space.
+both keep the same rules
 """
 import httpx
 

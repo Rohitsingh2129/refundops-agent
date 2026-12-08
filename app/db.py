@@ -1,4 +1,4 @@
-"""SQLite schema for the fake company systems (customers, orders, refunds)."""
+"""sqlite tables for the fake company systems"""
 import sqlite3
 from pathlib import Path
 

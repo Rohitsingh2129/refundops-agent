@@ -1,8 +1,5 @@
-"""Gradio front end. A sign-in page first, then customers get the chat and staff get the approval queue.
-
-Every reply shows the steps the agent took (from app.trace), and a How it works tab draws the graph.
-With API_URL set it talks to the FastAPI app over HTTP. Without it, it runs the ticket service in
-this process, which is how it runs on a hugging face space.
+"""gradio front end. sign in, then customers get the chat and staff get the approval queue. with API_URL
+set it talks to the api, without it everything runs in process, like on the space
 
     python ui/app.py
 """

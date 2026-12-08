@@ -1,8 +1,4 @@
-"""Tracing with LangSmith (course 4.2). Off unless LANGSMITH_TRACING=true and LANGSMITH_API_KEY are set.
-
-Each ticket is one LangSmith thread (LangGraph already puts thread_id in the metadata), tagged with the
-customer and the conversation reference so a lead can find every run for one person.
-"""
+"""langsmith tracing, off unless LANGSMITH_TRACING=true and a key are set. one thread per ticket"""
 import os
 from functools import cache
 

@@ -1,9 +1,5 @@
-"""HomeNest's order tools over MCP (course 3.2).
-
-Any MCP host (the MCP Inspector, a desktop AI app, another team's agent) can plug in and use the same
-order tools our own agent uses. MCP gives a standard way in, not permission: every call still goes
-through app/guard.py on this side, and the customer is fixed when the server starts, never taken from
-a tool argument.
+"""our order tools over mcp so any mcp host can use them. every call still goes through the guard and
+the customer is fixed at launch
 
     HOMENEST_CUSTOMER_ID=C002 python -m mcp_server.server
 """
@@ -11,6 +7,10 @@ import os
 import uuid
 from functools import cache
 from typing import Literal
+
+# langsmith runs git for trace metadata on its first run, and on windows that git call gets stuck on our
+# stdio pipe, so every tool call hung once tracing was on in .env. nothing here needs tracing anyway
+os.environ["LANGSMITH_TRACING"] = "false"
 
 from mcp.server.fastmcp import FastMCP
 

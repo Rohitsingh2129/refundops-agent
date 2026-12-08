@@ -1,7 +1,5 @@
-"""Wires the real app together: the orders db, saved checkpoints, retriever, graph.
-
-The CLI and the API both open the app through here, so a ticket paused in one can be approved from
-the other, even after a restart, because the paused graph lives in the checkpoint db.
+"""wires the app together. the cli and the api both come through here, so a ticket paused in one can
+be approved from the other
 """
 import secrets
 import sqlite3

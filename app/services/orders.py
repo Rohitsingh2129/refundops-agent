@@ -1,4 +1,4 @@
-"""Order lookups. Always scoped to the customer on the session."""
+"""order lookups, always scoped to the customer on the session"""
 import sqlite3
 from datetime import date
 
