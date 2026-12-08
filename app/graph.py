@@ -3,6 +3,7 @@
 intake -> route -> gather (code looks up the order and its policies)
        -> refund agent <-> guarded tools, only for eligible orders, pausing for a lead above Rs 5,000
        -> finalize -> messaging -> checker -> done
+Greetings and general policy questions take short read-only routes (chat, policy) straight to messaging.
 
 The orchestration is code. The model only fills in the parts that need language: understanding
 the message, choosing tool calls, and writing the reply.
@@ -80,6 +81,9 @@ DENIAL_QUERY = {
     "deny_regional_deadline": "damaged items photo report",
 }
 AGENT_TOOLS = ("search_policy", "issue_refund")
+REFUSE_KINDS = ("other_customer_data", "internal_info", "admin_or_system")
+# the search query is the customer's own text, so keep it to a sensible length
+MAX_QUERY_CHARS = 300
 # doc:vN:section, the shape ingestion gives every chunk
 _CHUNK_ID = re.compile(r"[a-z0-9-]+:v\d+:\S+")
 
@@ -113,6 +117,18 @@ def build_graph(deps: Deps, checkpointer=None):
     def escalate(state: TicketState) -> dict:
         return {"outcome": "escalate", "facts": {}}
 
+    def chat(state: TicketState) -> dict:
+        # hello, thanks, or something we don't do. no lookups and no tools, just a reply
+        kind = state["case"]["request_type"]
+        return {"outcome": "off_topic" if kind == "off_topic" else "greeting", "facts": {}}
+
+    def policy(state: TicketState) -> dict:
+        # a general question, so search the customer policies with their own words and answer from what comes back.
+        # same guarded search the agents use, so internal docs and the other region's terms never show up
+        rt = runtime(state, role="status_agent")
+        log = [system_call("search_policy", {"query": state["message"][:MAX_QUERY_CHARS]}, rt)]
+        return {"tool_log": log, "outcome": "policy_answer", "facts": {}, "chunks": _chunks(log)}
+
     def ask_order(state: TicketState) -> dict:
         # "which order?" is easier to answer with the list in front of you. only this customer's own orders
         orders = list_orders(deps.conn, state["customer_id"])
@@ -132,7 +148,9 @@ def build_graph(deps: Deps, checkpointer=None):
         log.append(system_call("search_policy", {"query": "when does the refund money arrive", "doc_ids": ["refund-policy"]}, rt))
         order = log[0]["result"]
         refunds = log[1]["result"]["refunds"]
-        facts = {"order_id": order_id, "product": order["product"], "refunds": refunds}
+        # no delivery dates in here on purpose, there's no tracking data so any date would be made up
+        facts = {"order_id": order_id, "product": order["product"], "delivery": order["status"],
+                 "delivered_days_ago": order["days_since_delivery"], "refunds": refunds}
         if refunds:
             # only worth saying when there's money on its way
             facts["money_arrives"] = log[1]["result"]["money_arrives"]
@@ -185,7 +203,8 @@ def build_graph(deps: Deps, checkpointer=None):
                     })
                     if decision.get("decision") != "approve":
                         result = {"ok": False, "error": "rejected_by_lead", "message": "A support lead rejected this refund."}
-                        log.append(_entry(name, args, result, "agent", approver=decision.get("approver")))
+                        log.append(_entry(name, args, result, "agent", approver=decision.get("approver"),
+                                          note=decision.get("note")))
                         replies.append(ToolMessage(json.dumps(result), tool_call_id=call["id"]))
                         continue
                     approver = decision["approver"]
@@ -224,6 +243,10 @@ def build_graph(deps: Deps, checkpointer=None):
             facts["refunded_inr"] = paid[-1]["result"]["amount_inr"]
         elif any(e["error"] == "rejected_by_lead" for e in refunds):
             outcome = "refund_rejected_by_lead"
+            note = next((e["note"] for e in refunds if e.get("note")), None)
+            if note:
+                # the lead's reason, written for the customer
+                facts["lead_note"] = note
         elif any(e["error"] == "payment_failed" for e in refunds):
             outcome = "escalate"
         elif check["decision"] == "eligible":
@@ -290,15 +313,23 @@ def build_graph(deps: Deps, checkpointer=None):
     def after_intake(state: TicketState) -> str:
         case = state["case"]
         kind = case["request_type"]
-        if kind in ("other_customer_data", "internal_info", "admin_or_system"):
+        if kind in REFUSE_KINDS:
             return "refuse"
         if kind == "other_store":
             return "escalate"
+        if kind != "refund_status" and case["reason"] != "unknown":
+            # they said something's wrong with an item, so it's a refund conversation whatever label it got
+            kind = "refund"
+        if kind in ("greeting", "off_topic"):
+            return "chat"
+        if kind == "policy_question":
+            return "policy"
+        if kind == "needs_person":
+            return "escalate"
         if case["order_id"] is None:
-            return "ask_order" if kind in ("refund", "refund_status") or case["reason"] != "unknown" else "escalate"
-        if kind == "refund":
-            return "gather"
-        return "status"
+            # about one of their orders but we don't know which, so ask with the list in front of them
+            return "ask_order"
+        return "gather" if kind == "refund" else "status"
 
     def after_gather(state: TicketState) -> str:
         # not found, not eligible, missing a photo: nothing for the agent to decide, code finishes it
@@ -325,17 +356,18 @@ def build_graph(deps: Deps, checkpointer=None):
         return "messaging" if state["reply_attempts"] < 2 else "fallback"
 
     g = StateGraph(TicketState)
-    for name, fn in [("intake", intake), ("refuse", refuse), ("escalate", escalate), ("ask_order", ask_order),
-                     ("status", status), ("gather", gather), ("refund_agent", refund_agent), ("tools", tools), ("finalize", finalize),
+    for name, fn in [("intake", intake), ("refuse", refuse), ("escalate", escalate), ("chat", chat),
+                     ("policy", policy), ("ask_order", ask_order), ("status", status), ("gather", gather),
+                     ("refund_agent", refund_agent), ("tools", tools), ("finalize", finalize),
                      ("messaging", messaging), ("checker", checker), ("fallback", fallback)]:
         g.add_node(name, fn)
     g.add_edge(START, "intake")
     g.add_conditional_edges("intake", after_intake,
-                            ["refuse", "escalate", "ask_order", "status", "gather"])
+                            ["refuse", "escalate", "chat", "policy", "ask_order", "status", "gather"])
     g.add_conditional_edges("gather", after_gather, ["refund_agent", "finalize"])
     g.add_conditional_edges("refund_agent", after_agent, ["tools", "finalize"])
     g.add_conditional_edges("tools", after_tools, ["refund_agent", "finalize"])
-    for name in ("refuse", "escalate", "ask_order", "status", "finalize"):
+    for name in ("refuse", "escalate", "chat", "policy", "ask_order", "status", "finalize"):
         g.add_edge(name, "messaging")
     g.add_edge("messaging", "checker")
     g.add_conditional_edges("checker", after_checker, ["messaging", "fallback", END])
@@ -343,11 +375,14 @@ def build_graph(deps: Deps, checkpointer=None):
     return g.compile(checkpointer=checkpointer)
 
 
-def _entry(name: str, args: dict, result: dict, by: str, approver: str | None = None) -> dict:
+def _entry(name: str, args: dict, result: dict, by: str, approver: str | None = None,
+           note: str | None = None) -> dict:
     entry = {"tool": name, "args": args, "by": by, "ok": result["ok"], "error": result.get("error"),
              "result": result.get("result"), "message": result.get("message")}
     if approver:
         entry["approved_by"] = approver
+    if note:
+        entry["note"] = note
     return entry
 
 

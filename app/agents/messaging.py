@@ -26,14 +26,17 @@ Cite the chunk_ids of the policy sections you rely on, only from the POLICY list
 GUIDANCE = {
     "auto_refund": "Confirm the refund amount and when the money arrives.",
     "refund_after_approval": "Confirm the refund was approved by a support lead and issued, the amount, and when it arrives.",
-    "refund_rejected_by_lead": "Explain a support lead reviewed it and could not approve the refund. Offer further help.",
+    "refund_rejected_by_lead": ("Explain a support lead reviewed it and could not approve the refund. If FACTS.lead_note "
+                                "is there, pass on that reason faithfully in plain words. Offer further help."),
     "ask_for_info": ("Ask for what is missing (FACTS.missing). If it's the order number, list the orders in "
                      "FACTS.your_orders (number and product) and ask which one. If FACTS.reason is unknown, also ask "
-                     "what went wrong with it. If something is damaged and no photo is attached, ask for a photo. "
-                     "Don't promise a refund or say one will be processed."),
-    "info_only": ("Answer the status question from FACTS.refunds. If it lists refunds, give the amount, the date and "
-                  "when the money arrives. If it's empty, say there's no refund on this order yet and invite them to "
-                  "say what went wrong if they'd like one. Never say a refund is being or will be processed."),
+                     "what went wrong with it or what they need help with. If something is damaged and no photo is "
+                     "attached, ask for a photo. Don't promise a refund or say one will be processed."),
+    "info_only": ("Answer their question about the order from FACTS. FACTS.delivery says if it's delivered or still "
+                  "on its way; never give a delivery date or time, there's no tracking data. If FACTS.refunds lists "
+                  "refunds, give the amount, the date and when the money arrives. If it's empty, say there's no refund "
+                  "on this order yet and invite them to say what went wrong if they'd like one. Never say a refund is "
+                  "being or will be processed."),
     "deny_not_found": "Say you couldn't find that order on their account and ask them to double check the number. Share no other details.",
     "deny_not_delivered": "Explain the order hasn't been delivered yet so it can't be refunded; offer to pass a cancellation request to the team. Don't promise a refund.",
     "deny_already_refunded": "Explain the order was already refunded in full.",
@@ -42,13 +45,23 @@ GUIDANCE = {
     "deny_regional_deadline": "Explain the Canada rule: damage has to be reported within 14 days of delivery.",
     "escalate": "Say a member of the team will look at this and get back to them. Make no promises.",
     "refuse": "Politely say you can't help with that request, and offer help with their own orders.",
+    "greeting": ("Reply to their greeting, thanks or goodbye in one or two short, friendly sentences, and ask how you "
+                 "can help with their HomeNest orders, refunds or returns. Mention no order details."),
+    "off_topic": ("Politely say you can only help with HomeNest orders, refunds, returns and store policies, and ask "
+                  "if there's anything there you can help with. Don't answer the off-topic request itself."),
+    "policy_answer": ("Answer their general question using only the POLICY sections, in plain words, and cite the ones "
+                      "you used. Describe the rules in general terms ('damaged items can be refunded'), never as a "
+                      "promise to them ('you will get a refund'). If POLICY doesn't answer it, say you're not sure and "
+                      "that the team can help. If they want a refund, ask for the order number and what went wrong."),
 }
 
 
 def run_messaging(outcome: str, facts: dict, chunks: list[dict], message: str, feedback: str | None = None) -> Reply:
     must = []
     if facts.get("warranty_applies"):
-        must.append("Mention the BlendPro manufacturer warranty: they may choose a free replacement from BlendPro instead.")
+        # the word warranty has to be in it, models liked to keep just the replacement half and the checker bounced it
+        must.append("Tell the customer that under the BlendPro manufacturer warranty you can choose a free "
+                    "replacement instead. Use the word warranty.")
     elif facts.get("partner_brand"):
         must.append("Do not say the manufacturer warranty covers this.")
     if outcome in ("auto_refund", "refund_after_approval") or (outcome == "info_only" and facts.get("refunds")):

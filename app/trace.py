@@ -8,8 +8,10 @@ from app import config
 
 ROUTES = {
     "refuse": "Asks for data or access the assistant must never give, so it's refused without any lookups.",
-    "escalate": "Out of scope for the agent, so it's handed to a person.",
-    "ask_order": "No order number yet, so code lists this customer's own orders to ask which one.",
+    "escalate": "Needs a person (another store, billing, a complaint), so it's handed to the team.",
+    "chat": "A greeting or something outside support, so it just gets a reply. No lookups, no tools.",
+    "policy": "A general policy question, so code searches the customer policies and the reply answers from them.",
+    "ask_order": "About an order but no order number yet, so code lists this customer's own orders to ask which one.",
     "status": "A status question, so code looks up the order and any refunds on it. The refund agent isn't needed.",
     "gather": "A refund request, so code looks up the order and the policies that apply before anyone decides.",
 }
@@ -26,6 +28,10 @@ def _route(values: dict) -> str | None:
     outcome = values.get("outcome")
     if outcome in ("refuse", "escalate") and not tools:
         return outcome
+    if outcome in ("greeting", "off_topic"):
+        return "chat"
+    if outcome == "policy_answer":
+        return "policy"
     if "list_orders" in tools:
         return "ask_order"
     if "check_refund_status" in tools:
@@ -53,7 +59,9 @@ def _tool_words(e: dict) -> dict:
         if e.get("error") == "denied":
             return {"who": "guard", "what": f"Blocked {tool}", "detail": e.get("message") or "Not allowed."}
         if e.get("error") == "rejected_by_lead":
-            return {"who": "lead", "what": "Refund rejected", "detail": f"{e.get('approved_by') or 'A support lead'} said no. No money moved."}
+            note = f' Their note: "{e["note"]}"' if e.get("note") else ""
+            return {"who": "lead", "what": "Refund rejected",
+                    "detail": f"{e.get('approved_by') or 'A support lead'} said no. No money moved.{note}"}
         if e.get("error") == "order_not_found":
             return {"who": who, "what": f"Looked up order {args.get('order_id')}", "detail": "Not on this customer's account."}
         return {"who": who, "what": f"{tool} failed", "detail": e.get("message") or e.get("error") or ""}

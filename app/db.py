@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS tickets (
     outcome     TEXT,
     follow_up_of TEXT,
     conversation_id TEXT,
+    order_id    INTEGER,
+    lead_note   TEXT,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -76,7 +78,8 @@ def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
     conn.executescript(SCHEMA)
     # dbs made before these columns existed don't have them yet
     have = {r["name"] for r in conn.execute("PRAGMA table_info(tickets)")}
-    for column in ("follow_up_of", "conversation_id"):
+    for column, kind in (("follow_up_of", "TEXT"), ("conversation_id", "TEXT"), ("order_id", "INTEGER"),
+                         ("lead_note", "TEXT")):
         if column not in have:
-            conn.execute(f"ALTER TABLE tickets ADD COLUMN {column} TEXT")
+            conn.execute(f"ALTER TABLE tickets ADD COLUMN {column} {kind}")
     return conn
