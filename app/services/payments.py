@@ -1,4 +1,4 @@
-"""Fake payment provider. It can be told to fail in the ways real ones do, so retries get tested."""
+"""fake payment provider. it can fail the way real ones do so retries get tested"""
 import sqlite3
 from typing import Literal
 

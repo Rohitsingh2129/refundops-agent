@@ -1,8 +1,4 @@
-"""Hybrid policy search: keyword (BM25) and vector search, merged with reciprocal rank fusion.
-
-BM25 is good at exact words like "BlendPro" or "Canada", vectors are good at meaning
-("money back" vs "refund"). Fusing the two ranked lists gets the best of both.
-"""
+"""hybrid search, bm25 for exact words like BlendPro, vectors for meaning, merged with rrf"""
 import re
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-"""Stand-ins for the three LLM calls (intake, agent, messaging) so graph and api tests run with no model."""
+"""stand ins for the three llm calls so graph and api tests run with no model"""
 import pytest
 from langchain_core.messages import AIMessage
 

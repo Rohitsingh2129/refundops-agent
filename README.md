@@ -167,6 +167,7 @@ Things that broke during the build and what fixed them:
 - **Training crashed on its first step on Windows.** `transformers` 5 swaps in fused GPU kernels downloaded from the Hub when a model goes into training mode, and those need Triton, which isn't available on Windows. `USE_HUB_KERNELS=NO` turns that off.
 - **8 GB for one classification.** Scoring 13 labels meant 13 copies of a 1,000-token prompt, and the model returned logits over its 152k vocabulary for every position: about 8 GB, so the GPU ran out. Only the last few positions matter, so the batch is padded on the left and the model returns just those (`logits_to_keep`). Same scores, checked against the old way on a short prompt.
 - **Fixing the labels didn't fix the model.** Reading all 788 training rows turned up 5 wrong labels, so I fixed them and retrained. The test numbers moved by one message, which says nothing, so I wrote 8 new messages of that kind ("kettle came dented, what's the policy on damaged items?", "someone used my card on your site, what are your fraud rules?") and ran the old and new adapters on them. Both confidently sent the same 4 to the wrong place. Two gaps were behind it. The router turns any message with a damage reason into a refund, but the student only gives a label, so that rule never fired for it. And the full intake itself refused "someone used my card" as a request for internal documents; rewording its prompt moved 2 of 4 to the right place, which isn't a fix. Both are code rules now: a message that reports a problem never goes to the student, and a rules question that reports a money problem goes to a person. All 8, plus 6 controls that must not move (R06, R07, R10 among them), route right, and the golden set still passes 39 / 39 with the student on.
+- **Turning tracing on froze the MCP server.** With a LangSmith key in `.env`, every MCP tool call hung on Windows and so did the MCP tests. A stack dump showed LangSmith running `git` to tag its first trace with the commit, and that child process inherits the server's stdin, which is the MCP pipe the server is blocked reading. On Windows that's a deadlock. The server now switches LangChain's automatic tracing off for itself (the ticket graph's tracing is separate), and the tests switch it off too so they never upload anything.
 - **Ollama can't import every model.** Ollama 0.40 imports safetensors through its MLX path, which takes Qwen3, Llama and Gemma but not Qwen2, so the Qwen2.5 student can't go straight into Ollama. It's served from the training environment instead (below).
 
 ## Run it
@@ -239,10 +240,9 @@ docker build -t refundops . && docker run -p 7860:7860 --env-file .env refundops
 
 The image's default command (`scripts/start.sh`) runs the API inside the container and serves the UI on `$PORT` (7860 by default), so it fits any host that gives you a single port.
 
-CI (`.github/workflows/ci.yml`):
-- every push runs the unit tests and the retrieval eval, then builds the image and boots it the way a host would
-- pushes to `main` then deploy to the Hugging Face Space (needs an `HF_TOKEN` secret and an `HF_SPACE` variable)
-- the full golden eval on Groq is a manual job, because one run uses most of the free tier's daily token budget, which a live demo shares
+CI:
+- `ci.yml`, every push: unit tests and the retrieval eval on Python 3.12 (what the Space runs), then the image is built and booted the way a host would run it (3.13). Pushes to `main` then deploy to the Hugging Face Space (needs an `HF_TOKEN` secret and an `HF_SPACE` variable)
+- `golden-eval.yml`, started by hand: the full golden eval on Groq, because one run uses most of the free tier's daily token budget, which a live demo shares
 
 ## Deploy
 

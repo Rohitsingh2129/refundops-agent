@@ -1,7 +1,4 @@
-"""Refund rules from policy v4, the Canada terms and the BlendPro warranty, written as plain code.
-
-The model never decides these. It reads the result and explains it.
-"""
+"""the refund rules as plain code. the model never decides these, it just explains the result"""
 from typing import Literal
 
 from pydantic import BaseModel

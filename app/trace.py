@@ -1,9 +1,4 @@
-"""Turns a ticket's saved graph state into the steps the agent took, in plain words.
-
-Every step says who did it: the input guard, a model, the refund agent, our own code, or a support lead,
-plus which model when one was involved. It's the same log the evals read, just written for people
-(course: observability, every action is recorded).
-"""
+"""turns a ticket's saved state into the steps it took, in plain words, for the chat and the lead's queue"""
 from app import config
 
 ROUTES = {

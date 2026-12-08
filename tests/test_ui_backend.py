@@ -1,4 +1,4 @@
-"""The in-process backend the UI uses on a hugging face space has to keep the same rules as the API."""
+"""the in process backend has to keep the same rules as the api"""
 import pytest
 
 from app import config

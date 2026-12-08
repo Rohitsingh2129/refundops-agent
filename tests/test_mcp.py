@@ -1,7 +1,5 @@
-"""The MCP server, driven the way any MCP host would drive it: a separate process over stdio.
-
-Everything runs in one session up front, then the tests read what came back. Without a session the
-adapter starts a new server process for every single call, and each one loads the search index.
+"""drives the mcp server like any host would, a separate process over stdio. one session for
+everything, otherwise every call starts a new server
 """
 import asyncio
 import json

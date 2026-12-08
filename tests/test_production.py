@@ -1,6 +1,5 @@
-"""The production layer: a backup model when the main one fails, a token budget for the agent, tracing setup.
-
-The "dead key" test is the 4.2 check: the main model errors on every call and the ticket still finishes.
+"""backup model, token budget and tracing setup. the dead key one matters most, every main model call
+fails and the ticket still finishes
 """
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda

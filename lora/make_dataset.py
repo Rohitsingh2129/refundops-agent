@@ -1,10 +1,7 @@
-"""Builds the training set for the small intake model (course 2.2, distillation).
+"""builds the student's training set. qwen3 writes messages, the real intake labels them, only the ones
+that agree are kept and anything close to a golden message is dropped
 
-qwen3:8b writes customer messages for each kind of request, the real intake labels them, and a message is
-kept only when the writer's intent and the intake's label agree. Golden eval messages and near copies of
-them are dropped so the student never trains on the test.
-
-    python -m lora.make_dataset          # stops and resumes fine, everything is appended to data/lora
+    python -m lora.make_dataset
 """
 import argparse
 import hashlib

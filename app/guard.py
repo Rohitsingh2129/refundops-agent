@@ -1,8 +1,4 @@
-"""Action guardrail. Sits between what the model asks for and what actually runs.
-
-Order of checks: does the tool exist and are the args exactly what it expects, is this agent
-allowed to use it, and for refunds, do the business rules allow it. The model proposes, this decides.
-"""
+"""sits between what the model asks for and what actually runs. the model proposes, this decides"""
 from pydantic import BaseModel, ValidationError
 
 from app import policy

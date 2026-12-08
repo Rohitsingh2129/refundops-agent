@@ -1,9 +1,4 @@
-"""Optional fast path for intake: the LoRA student from lora/ (course 4.1). Off unless STUDENT_URL is set.
-
-The student only answers for labels it measured well on, and only when it's confident. Anything about a
-refund still goes to the full intake, which also reads the photo claim, the amount and the contact
-preference. If the student is down, slow or unsure, the full intake runs as if it wasn't there.
-"""
+"""optional fast path, the small lora model from lora/ takes the easy messages. off unless STUDENT_URL is set"""
 import httpx
 
 from app import config

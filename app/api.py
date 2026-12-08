@@ -1,11 +1,6 @@
-"""HTTP API for customers and support leads.
+"""the http api. who you are comes from the login headers, never from the message
 
-Who you are comes from headers the front end sets after login, never from the message body:
-customers send X-Customer-Id (demo login), leads send a bearer token that maps to their lead id.
-The lead id from the token is what gets written as approved_by on the refund.
-
-The two /login routes only check a password for the front end. Customer calls still trust the
-X-Customer-Id header, so a real deployment needs signed sessions from a proper login provider.
+heads up: customer calls still trust the X-Customer-Id header, a real deployment needs signed sessions
 
     uvicorn app.api:api --reload
 """

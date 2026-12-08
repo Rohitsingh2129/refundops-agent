@@ -1,8 +1,4 @@
-"""The short routes (hello, policy questions, vague order help) and the lead's note on a rejection.
-
-Started from the demo: "hello i need help with an order" went straight to a person, and a customer whose
-refund was turned down never found out why.
-"""
+"""the short routes (hello, policy questions, vague order help) and the lead's note on a rejection"""
 import gradio as gr
 import pytest
 

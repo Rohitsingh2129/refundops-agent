@@ -1,4 +1,4 @@
-"""Skills: only the name and description sit in the agent's prompt, the steps come in when it asks."""
+"""only the skill name and description sit in the prompt, the steps come in when asked"""
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app import guard, skills

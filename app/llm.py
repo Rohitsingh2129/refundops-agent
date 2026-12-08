@@ -1,5 +1,6 @@
-"""One place to build the chat model, so swapping ollama for groq is just the MODEL env var.
-Also where the backup model gets attached (course 4.2, fallback)."""
+"""one place to build the chat model, swapping ollama for groq is just the MODEL env var. the backup
+model gets attached here too
+"""
 import json
 from collections.abc import Callable
 from functools import lru_cache

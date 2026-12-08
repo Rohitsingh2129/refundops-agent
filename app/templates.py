@@ -1,4 +1,4 @@
-"""Safe pre-written replies, used when the model's drafts keep failing the checker."""
+"""safe canned replies for when the model's drafts keep failing the checker"""
 from app import policy
 
 ARRIVAL = f"The money reaches your original payment method in {policy.REFUND_ARRIVAL}."

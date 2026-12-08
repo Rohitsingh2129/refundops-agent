@@ -1,7 +1,5 @@
-"""Graph tests with a scripted fake model, so they run in CI with no LLM.
-
-They pin down the control flow: the approval pause, approve and reject, the stop check, and that a
-paused graph resumed twice still pays once.
+"""control flow with a scripted model: the approval pause, approve and reject, the stop check, and a
+resume twice still paying once
 """
 import pytest
 from langchain_core.messages import AIMessage

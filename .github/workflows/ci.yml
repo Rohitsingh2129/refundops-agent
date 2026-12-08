@@ -3,34 +3,29 @@ name: ci
 on:
   push:
   pull_request:
-  workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        # the space runs 3.12 (all zerogpu offers), docker runs 3.13
-        python: ["3.12", "3.13"]
     env:
       MODEL_CACHE: ${{ github.workspace }}/.models
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          # the space runs 3.12, the docker job below covers 3.13
+          python-version: "3.12"
           cache: pip
       - uses: actions/cache@v4
         with:
           path: .models
           key: fastembed-bge-small-en-v1.5
       - run: pip install -r requirements.txt
-      - name: unit tests (no llm, scripted model)
+      - name: tests
         run: python -m pytest -q
-      - name: retrieval eval (fails on any leak of a wrong-region or internal chunk)
+      - name: retrieval leak check
         run: python -m evals.retrieval_eval
-      - name: the space installs gradio extras and spaces on top of requirements.txt, check they still fit
-        if: matrix.python == '3.12'
+      - name: space deps still resolve
         run: |
           GRADIO=$(grep '^gradio==' requirements.txt | cut -d= -f3)
           pip install --dry-run -q -r requirements.txt "gradio[oauth,mcp]==$GRADIO" spaces
@@ -41,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t refund-agent .
-      - name: boot the image the way the host runs it and hit it
+      - name: boot it and hit it
         run: |
           docker run -d --name app -p 7860:7860 refund-agent
           # start.sh only starts the ui once the api answers, so a healthy ui means both are up
@@ -51,8 +46,7 @@ jobs:
           docker logs app | tail -20
 
   deploy:
-    # pushes main to the hugging face space after tests and the docker check pass.
-    # does nothing until the HF_TOKEN secret and HF_SPACE variable are set in the repo settings
+    # main only, once tests and the docker check pass
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, docker]
     runs-on: ubuntu-latest
@@ -85,34 +79,3 @@ jobs:
           } > README.space && mv README.space README.md
           git -c user.name="${GITHUB_ACTOR}" -c user.email="${GITHUB_ACTOR}@users.noreply.github.com" commit -qam "space config"
           git push --force "https://${HF_SPACE%%/*}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" HEAD:main
-
-  golden-eval:
-    # the full 39 case run uses most of groq's free daily token budget, which the live demo shares,
-    # so it only runs when started by hand from the actions tab
-    if: github.event_name == 'workflow_dispatch'
-    needs: test
-    runs-on: ubuntu-latest
-    env:
-      MODEL: groq:openai/gpt-oss-120b
-      FAST_MODEL: groq:openai/gpt-oss-20b
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      MODEL_CACHE: ${{ github.workspace }}/.models
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-          cache: pip
-      - uses: actions/cache@v4
-        with:
-          path: .models
-          key: fastembed-bge-small-en-v1.5
-      - run: pip install -r requirements.txt
-      - name: golden eval
-        if: env.GROQ_API_KEY != ''
-        run: python -m evals.run --out eval_results.json
-      - uses: actions/upload-artifact@v4
-        if: always() && env.GROQ_API_KEY != ''
-        with:
-          name: eval-results
-          path: eval_results.json

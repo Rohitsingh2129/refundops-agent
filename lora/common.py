@@ -1,6 +1,5 @@
-"""Shared by training, evaluation and serving, so the student always sees the exact prompt it learned on.
-
-Plain python on purpose: the training venv has torch but not the app, the app has the app but not torch.
+"""shared by train, evaluate and serve so the student always sees the prompt it learned on. plain python,
+the training venv doesn't have the app
 """
 import json
 import os

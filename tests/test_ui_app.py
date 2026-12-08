@@ -1,4 +1,4 @@
-"""The gradio handlers, run against the real in-process backend with a scripted model, so no LLM."""
+"""gradio handlers against the real in process backend with a scripted model"""
 from pathlib import Path
 
 import gradio as gr

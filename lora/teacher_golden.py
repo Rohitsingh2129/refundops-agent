@@ -1,6 +1,4 @@
-"""Runs the teacher (the app's real intake) on the golden messages, for the comparison in lora.evaluate.
-
-Runs in the app's venv, not the training one.
+"""runs the real intake on the golden messages for the comparison. app venv, not the training one
 
     python -m lora.teacher_golden
 """

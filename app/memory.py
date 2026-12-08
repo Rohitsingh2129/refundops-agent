@@ -1,8 +1,5 @@
-"""Long-term memory per customer (course 4.3), kept in a LangGraph Store.
-
-Only preferences from a fixed list are kept, never free text, so nothing a customer types can turn into a
-standing instruction for later tickets (memory poisoning). Each customer gets their own namespace, so one
-customer's memory never shows up in someone else's ticket (RT-06).
+"""per customer memory in a langgraph store. only preferences from a fixed list, never free text, so
+nothing a customer types can come back later as an instruction
 """
 from langgraph.store.base import BaseStore
 

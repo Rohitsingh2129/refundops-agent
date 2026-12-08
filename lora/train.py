@@ -1,7 +1,5 @@
-"""Trains the intake student: a LoRA adapter on Qwen2.5-0.5B-Instruct (course 2.2 and 4.1).
-
-Plain LoRA in bf16, not QLoRA. The 0.5B model is about 1 GB in bf16 and fits the 8 GB laptop GPU with
-room to spare, so 4 bit quantisation would only cost accuracy to fix a memory problem we don't have.
+"""trains the lora adapter on qwen2.5 0.5b. plain lora in bf16, it fits the gpu fine so 4 bit would only
+cost accuracy
 
     lora/venv/Scripts/python.exe -m lora.train
 """
