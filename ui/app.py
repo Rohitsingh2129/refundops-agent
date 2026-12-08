@@ -230,5 +230,6 @@ def build_ui() -> gr.Blocks:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING)
-    # building it here means the policy index loads before the first visitor shows up
-    build_ui().launch(theme=gr.themes.Soft(), footer_links=["gradio", "settings"])
+    # building it here means the policy index loads before the first visitor shows up.
+    # zerogpu spaces default the queue to one waiting request, which bounces a second visitor, so set it
+    build_ui().queue(max_size=20).launch(theme=gr.themes.Soft(), footer_links=["gradio", "settings"])

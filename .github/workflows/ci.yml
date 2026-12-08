@@ -8,13 +8,17 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # the space runs 3.12 (all zerogpu offers), docker runs 3.13
+        python: ["3.12", "3.13"]
     env:
       MODEL_CACHE: ${{ github.workspace }}/.models
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
           cache: pip
       - uses: actions/cache@v4
         with:
@@ -65,7 +69,7 @@ jobs:
             echo "short_description: Refund agent with guardrails and human approval"
             echo "sdk: gradio"
             echo "sdk_version: 6.33.0"
-            echo "python_version: '3.13'"
+            echo "python_version: '3.12.12'"
             echo "app_file: ui/app.py"
             echo "license: mit"
             echo "pinned: false"
