@@ -134,5 +134,5 @@ def customers(app: App = Depends(get_app)):
 @api.post("/demo/reset")
 def reset(lead_id: str = Depends(lead), app: App = Depends(get_app)):
     with app.lock:
-        reset_data(app.conn, app.saver)
+        reset_data(app.conn, app.saver, app.store)
     return {"ok": True}

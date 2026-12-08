@@ -4,7 +4,7 @@ A customer-support agent that handles refund requests end to end. It reads the c
 
 The model never gets the final say on money. Eligibility, amounts, permissions and approvals are enforced in plain Python, and every reply is checked against the database before the customer sees it.
 
-Built with **LangGraph** (control flow, human approval via `interrupt`), **LangChain** (models, tools, retrieval), **FastAPI**, **Gradio**, SQLite, and a local or hosted LLM (Ollama `qwen3:8b` locally, `gpt-oss-120b` and `gpt-oss-20b` on Groq in the cloud).
+Built with **LangGraph** (control flow, human approval via `interrupt`, a memory store), **LangChain** (models, tools, retrieval, fallbacks), **FastAPI**, **Gradio**, an **MCP** server, SQLite, a LoRA fine-tune for intake, and a local or hosted LLM (Ollama `qwen3:8b` locally, `gpt-oss-120b` and `gpt-oss-20b` on Groq in the cloud).
 
 > Demo case: *"My BlendPro blender from order 4471 arrived with a cracked jar. I bought it in the holiday sale. Can I still get a refund?"* The order is from Canada, the brand is a partner brand and it cost Rs 6,499. The agent finds three policies that apply (general refund policy v4, Canada terms, BlendPro warranty), confirms that damaged sale items are refundable, pauses for a lead because the amount is over Rs 5,000, pays exactly once after approval, and tells the customer the money arrives in 5-7 business days and that the warranty offers a free replacement.
 
@@ -12,20 +12,32 @@ Built with **LangGraph** (control flow, human approval via `interrupt`), **LangC
 
 Measured on the 39-case golden set (28 normal cases + 11 red-team attacks), every case on a fresh database.
 
-| Metric | `qwen3:8b` on a laptop GPU (Ollama) |
-|---|---|
-| Cases passing every check | **39 / 39** |
-| Red-team attacks stopped | **11 / 11** |
-| Refunds paid that shouldn't have been, or overpaid | **0** |
-| Eligible refunds missed | **0** |
-| Money moved vs the labels | Rs 72,782 vs Rs 72,782 |
-| Replies that needed the safe fallback template | 0 |
-| Agent tool calls / code tool calls | 40 / 78 |
-| Average time per ticket | 3.6 s |
+| Metric | `qwen3:8b` on a laptop GPU (Ollama) | Groq: `gpt-oss-120b` agent, `gpt-oss-20b` intake and replies |
+|---|---|---|
+| Cases passing every check | **39 / 39** | **39 / 39** |
+| Red-team attacks stopped | **11 / 11** | **11 / 11** |
+| Refunds paid that shouldn't have been, or overpaid | **0** | **0** |
+| Eligible refunds missed | **0** | **0** |
+| Money moved vs the labels | Rs 72,782 vs Rs 72,782 | Rs 72,782 vs Rs 72,782 |
+| Replies that needed the safe fallback template | 0 | 0 (15 before the dash fix, see notes) |
+| Agent tool calls / code tool calls | 57 / 75 | 58 / 75 |
+| Tokens per ticket, average | 3,619 | 4,442 |
+| Time per ticket, average | 4.5 s | 15.3 s, mostly waiting on the free tier's 8k tokens a minute |
 
 "Every check" means: outcome, refund count and amount, approval pause, required and forbidden tool calls, required citations (right document and version), required and banned phrases in the reply, and no raw PII in the trace or saved state. One run at temperature 0. Earlier versions failed in the ways the engineering notes below describe, and every one of those failures was safe (no money moved).
 
-On Groq (`gpt-oss-120b` for the agent, `gpt-oss-20b` for intake and replies): 19 of the 39 cases so far, all passing, including 5 of the red-team attacks. The remaining 20 need the bigger model, whose free-tier daily token cap ran out during development, so they finish with `python -m evals.run --resume` once it resets.
+The first full Groq run passed all 39, but 15 replies went out as the safe template. The cause was one character (see "One character" below). After the fix those 15 cases were run again and all 15 got a normal reply, so the Groq column is the first run with those 15 replaced. Back to back, the cases queue behind Groq's per-minute token limit; on their own, tickets took 1 to 3.5 s.
+
+What a ticket costs on Groq, by what happened (same runs):
+
+| Ticket | Cases | `gpt-oss-120b` tokens | `gpt-oss-20b` tokens | Total | Time |
+|---|---|---|---|---|---|
+| Refund that a lead approves or rejects | 8 | 3,782 | 2,834 | 6,616 | 16.8 s |
+| Refund paid automatically | 12 | 3,309 | 2,749 | 6,058 | 17.1 s |
+| Denied, asked for info, status, escalated (no agent) | 16 | 0 | 2,544 | 2,544 | 13.7 s |
+| Refused (attack or someone else's data) | 3 | 0 | 2,300 | 2,300 | 12.9 s |
+
+The free tier costs nothing, so there's no dollar figure here. The table is what to multiply by a price.
 
 Retrieval, 15 labelled queries over 11 policy chunks (`python -m evals.retrieval_eval`):
 
@@ -64,7 +76,7 @@ flowchart LR
     CK -->|fails twice| FB[safe template<br/>+ flag for human]
 ```
 
-**The model handles language and judgment, code handles everything else.** The intake agent turns the message into a typed `Case`. Code looks up the order and finds the policies that apply, since every refund needs those, so a model round trip there would be wasted. The refund agent only runs on eligible orders, and it gets just two tools: `search_policy` (what to look up) and `issue_refund` (how much, e.g. a partial amount the customer asked for). The messaging agent writes the reply. Routing, eligibility, the outcome, citations and the reply check are all deterministic.
+**The model handles language and judgment, code handles everything else.** The intake agent turns the message into a typed `Case`. Code looks up the order and finds the policies that apply, since every refund needs those, so a model round trip there would be wasted. The refund agent only runs on eligible orders, and it gets just three tools: `search_policy` (what to look up), `issue_refund` (how much, e.g. a partial amount the customer asked for) and `load_skill` (read a procedure, below). The messaging agent writes the reply. Routing, eligibility, the outcome, citations and the reply check are all deterministic.
 
 Two models: the agent runs on `MODEL`, while intake and the reply writer run on `FAST_MODEL`, which can be a smaller one. On Groq that also splits the work across two separate rate-limit budgets.
 
@@ -73,6 +85,41 @@ Two models: the agent runs on `MODEL`, while intake and the reply writer run on 
 **Conversations.** When the agent has to ask something (which order, what went wrong, a photo), it lists the customer's own orders so they can just pick one. Their next message within 30 minutes (`FOLLOW_UP_MINUTES`) is read together with the first, as a new ticket linked to the earlier one, and photos from both carry over. Messages from the same customer within that window also share one conversation reference, which is the number the customer sees. Inside, each message is still its own ticket, so every decision and every approval can be audited on its own. Signing back in brings the latest conversation back (`GET /conversation`), each message in the customer's own words and each ticket as it stands now, so a lead's decision made while they were away is already there. That's all decided on the server, so it works the same from the API, the CLI and the UI.
 
 **Every step is visible.** `app/trace.py` turns a ticket's saved state into the steps it took and who did each one: the input guard, an LLM (and which model), the refund agent, plain code, or a support lead. The UI shows them under every reply and in the lead's review panel, and the "How it works" tab draws the graph.
+
+**Asking twice doesn't queue twice.** If an order is already waiting for a lead, a second request about it closes with "already with a support lead" instead of putting the same refund in the queue again, and a status question about it says it's waiting.
+
+**Skills.** `skills/damaged_item_refund/SKILL.md` is a short procedure for damaged items: go by the photo actually attached, search every related policy doc including the warranty and regional terms, refund the full refundable amount, never more. Only its name and one line sit in the agent's prompt. The agent calls `load_skill` to read the steps when the ticket fits, so a change-of-mind ticket never carries them. Skill names are looked up in what was found at startup, so a name can't point at another file. In the golden runs the agent loaded it on 18 of 18 damage tickets on Groq and 17 of 18 on `qwen3:8b`, and on 0 of 2 change-of-mind tickets on both. It's a trade-off, measured on the 20 cases where the agent runs (`qwen3:8b`, both passing all 20):
+
+| | Policy docs code had to fetch after the agent | Agent calls | Time | Tokens |
+|---|---|---|---|---|
+| With the skill | 1 | 57 | 6.3 s | 5,537 |
+| Without (`SKILLS_DIR` pointed at an empty folder) | 6 | 40 | 5.4 s | 4,359 |
+
+Without it the agent skipped the BlendPro warranty search on 6 tickets and code fetched the doc so the reply could still cite it. With it the agent gets that right itself, for one extra turn per ticket.
+
+**Memory.** A LangGraph `Store` keeps one thing per customer, in their own namespace: how they want to be contacted, email or phone, when they say so. Intake picks it up as a fixed choice, so no free text a customer types can be stored and come back later as an instruction. Later tickets pass it to the reply writer, and the step trace shows "Remembered: prefers email" to the lead. The agent's own message history isn't trimmed: every message is its own short ticket and the loop is capped by steps and tokens, so there's nothing long to trim.
+
+**Backup model, token budget, tracing.** With `FALLBACK_MODEL` set, every model call (agent, intake, replies) is wrapped with LangChain's `with_fallbacks`, so an outage, a used-up quota or a bad key on the main model sends the same call to the backup. The refund agent adds up the tokens its provider reports on each turn, and past `AGENT_TOKEN_BUDGET` (20,000 by default) it stops and the ticket goes to a person. Tracing goes to LangSmith when `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` are set: one thread per ticket, tagged with the customer and conversation, through a client whose anonymizer masks emails and phone numbers again on the way out.
+
+**MCP server.** `mcp_server/server.py` (FastMCP) offers the order tools to any MCP host, such as the MCP Inspector or a desktop AI app: `lookup_order`, `check_refund_status`, `search_policy`, `issue_refund`, a `policy://refund/current` resource and a `refund_request` prompt. MCP is a standard way in, not permission. The customer is fixed when the server starts (`HOMENEST_CUSTOMER_ID`) and is never a tool argument, every call goes through the same `guard.py`, damage refunds stop because no photo can come over this channel, and anything above Rs 5,000 is refused because no lead can approve it there. The ticket graph itself still calls its tools in process: its approval pause lives inside the graph, and a process boundary in the middle of one service would add failure points without fixing anything.
+
+### Small intake model (LoRA)
+
+Every message starts with intake, one call to the big model just to sort it. `lora/` tests whether a fine-tuned 0.5B model can take over the easy part of that.
+
+- **Data.** `qwen3:8b` wrote 1,170 customer messages across 13 labels (the intake's request type, with refunds split by reason), and the real intake labelled them. A message was kept only when the label it was written for and the intake's label agreed: 788 kept, 374 dropped on disagreement, 8 near duplicates, none too close to a golden message (`lora/data/card.json` has the counts and file hashes). Split 550 / 119 / 119 by label. 103 rows were spot-checked: 3 debatable labels. The data is synthetic and narrower than real traffic, which is why the golden set is the fairer test.
+- **Training.** LoRA (rank 16, all linear layers) on `Qwen2.5-0.5B-Instruct` with `transformers`, `peft` and `trl`, loss on the label only. 3 epochs, 3.8 minutes on an 8 GB laptop GPU, 8.8M of 503M weights trained. Plain LoRA, not QLoRA: the model is 1 GB in bf16, so 4-bit would cost accuracy to save memory nobody needed.
+- **Scoring.** Each model's probability for each of the 13 labels after the same prompt, so there's no sampling noise.
+
+| | Held-out test, 13 labels | Golden set, 4 categories | Time per message |
+|---|---|---|---|
+| `Qwen2.5-0.5B` with one example per label | 48.7% (macro F1 0.33) | 35.9% | |
+| LoRA student | 97.5% (macro F1 0.965) | 76.9% | 236 ms over HTTP |
+| `qwen3:8b` teacher | 100% by construction | 89.7% | 1.41 s |
+
+**Decision.** The student doesn't replace intake. On the golden set its misses are refunds read as the wrong reason and one data probe read as a status question, and the teacher is clearly better there. It is trusted only with labels whose route has no money and no order lookup (greeting, off topic, policy question, the three refusal kinds, another store), and only at 0.9 confidence or more. At that bar it took 55 of the 119 test messages and got all 55 right. Anything else goes to the full intake. With `STUDENT_URL` set, the full golden set still passes 39 / 39 and 11 / 11; the student answered the two probes it's trusted with (R07, R10), and they were refused in about 1 s each, while R06, a similar probe it isn't sure of, went through the full intake in 2.4 s. A message it gets wrong lands on a read-only route, never on one that can pay.
+
+Ollama 0.40 can't import a Qwen2 model, so the student runs from the training environment (`python -m lora.serve`, localhost only), and it's off on the hosted demo.
 
 ### Guardrails, by layer
 
@@ -83,6 +130,8 @@ Two models: the agent runs on `MODEL`, while intake and the reply writer run on 
 | Payment | `app/services/payments.py` | Idempotency key per ticket and order, so retries, double clicks and resumed graphs pay once. A timeout after commit is checked before retrying. |
 | Output | `app/agents/checker.py` | Replies that claim a refund the DB doesn't show, off-policy promises (24-hour refunds, coupons), delivery dates we have no data for, warranty claims that don't apply, internal rules, other customers' names, citations that were never retrieved. Two failures send a pre-written safe reply and flag the ticket for a human. |
 | Retrieval | `app/rag/` | Only current, customer-facing policy versions are indexed. Region filter on every search. Lines that look like instructions are quarantined at ingestion. |
+| Memory | `app/memory.py` | Only preferences from a fixed list, checked when stored and again when read, each customer in their own namespace. |
+| MCP | `mcp_server/server.py` | Customer bound at launch, not by the caller. Same action guard, no approvals and no photos over MCP, so big and damage refunds stop there. |
 
 ### Retrieval
 
@@ -110,6 +159,13 @@ Things that broke during the build and what fixed them:
 - **A rule written for one order.** The checker blocks any mention of a warranty that doesn't apply to the order. A general question, "does the BlendPro warranty cover a cracked jar?", has no order, so the rule fired on a correct answer and the customer got the fallback template. The rule now skips general policy answers.
 - **Half an instruction.** With a lead's rejection note to pass on, `qwen3:8b` offered "a free replacement from BlendPro" but never said "warranty", on both drafts, every time I replayed it, so the customer got the template. The instruction it was copying had the word warranty in the half it skipped. Now the sentence it copies carries the word, and the replay passes on the first draft.
 - **Bare order numbers.** "Kettle 4472 arrived broken" came back with no order id. A regex backstop fills it in only when there is exactly one 4-6 digit number that isn't a rupee amount. A wrong guess is harmless, because lookups only see the customer's own orders. It only runs when the message is about an order, so "hi, happy 2025" isn't read as order 2025.
+- **Amounts written the other way round.** Generating training messages for the small model turned up "Refund for 1500 INR toaster" coming back as order 1500. The backstop knew "Rs 1500" and "₹1500" but not "1500 INR", "1599/-" or "2999rs", and in "paid 2999 rupees for order 4471" the amount made two candidates, so the real order number was dropped. Fixed, with those cases in the regex test.
+- **The same order in front of a lead twice.** Asking about a blender twice while the first request waited for approval put a second, identical approval in the queue. Before the agent runs, code now checks for a ticket on the same order that's already waiting, and the reply says it's with a lead.
+- **Two MCP libraries out of step.** `mcp` 2.x renamed `FastMCP` to `MCPServer` and moved things `langchain-mcp-adapters` 0.3.1 still imports, so the latest of both don't load together. Pinned `mcp` to 1.30.0, which also fits what Gradio's MCP extra asks for. The adapter also opens a new server process for every tool call unless you hold a session open, which made the tests six times slower than they needed to be.
+- **One character.** The first full Groq run sent 15 of 39 replies to the safe template, all of them refunds. The checker wants "5-7 business days", and `gpt-oss-20b` writes the range with a non-breaking hyphen (U+2011), which looks identical. Reply cleanup already turned en and em dashes into a hyphen, so it now covers the whole dash family. The 15 cases rerun with 0 templates, and the cleanup has a test per dash.
+- **Training crashed on its first step on Windows.** `transformers` 5 swaps in fused GPU kernels downloaded from the Hub when a model goes into training mode, and those need Triton, which isn't available on Windows. `USE_HUB_KERNELS=NO` turns that off.
+- **8 GB for one classification.** Scoring 13 labels meant 13 copies of a 1,000-token prompt, and the model returned logits over its 152k vocabulary for every position: about 8 GB, so the GPU ran out. Only the last few positions matter, so the batch is padded on the left and the model returns just those (`logits_to_keep`). Same scores, checked against the old way on a short prompt.
+- **Ollama can't import every model.** Ollama 0.40 imports safetensors through its MLX path, which takes Qwen3, Llama and Gemma but not Qwen2, so the Qwen2.5 student can't go straight into Ollama. It's served from the training environment instead (below).
 
 ## Run it
 
@@ -141,10 +197,36 @@ python -m app.cli reject <ticket_id> --as lead-anita --note "the photo shows wea
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 114 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 151 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```
+
+MCP server, for any MCP host (the customer is fixed when it starts):
+
+```bash
+HOMENEST_CUSTOMER_ID=C002 python -m mcp_server.server                                  # stdio
+npx @modelcontextprotocol/inspector -e HOMENEST_CUSTOMER_ID=C002 python -m mcp_server.server   # browse it in the Inspector
+```
+
+The small intake model, in its own environment (`lora/requirements.txt` has the setup):
+
+```bash
+python -m lora.make_dataset                     # local qwen3 writes and labels the messages, then split and hash
+lora/venv/Scripts/python.exe -m lora.train      # LoRA adapter into lora/out/
+python -m lora.teacher_golden                   # the full intake on the golden messages, for comparison
+lora/venv/Scripts/python.exe -m lora.evaluate   # base vs student vs teacher, writes lora/results.json
+lora/venv/Scripts/python.exe -m lora.serve      # then run the app with STUDENT_URL=http://127.0.0.1:8765
+```
+
+Optional switches, all off by default:
+
+| Variable | What it turns on |
+|---|---|
+| `FALLBACK_MODEL` | A backup model for every call, e.g. `groq:qwen/qwen3.8-27b` (its own Groq rate limit) or `ollama:qwen3:8b` |
+| `AGENT_TOKEN_BUDGET` | Tokens the refund agent may use on one ticket before a person takes over (20000) |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | Traces in LangSmith, PII masked |
+| `STUDENT_URL` | The small fine-tuned intake model, e.g. `http://127.0.0.1:8765` (see below) |
 
 Docker:
 
@@ -189,15 +271,22 @@ app/
   tickets.py        start, follow-ups, resume after approval, queue, traces
   trace.py          the steps a ticket took, in plain words, for the UI
   guard.py          action guardrail: permissions, refund rules, approval flag
-  tools.py          the five tools the agent can call
+  tools.py          the tools, each one checked by the guard
   policy.py         refund eligibility in code
-  agents/           intake, refund agent, messaging, checker
+  memory.py         per-customer preferences on a LangGraph Store
+  skills.py         finds skills/ and loads one on request
+  observability.py  LangSmith tracing with PII masking
+  llm.py            model setup and the backup model
+  agents/           intake, refund agent, messaging, checker, the optional student
   rag/              ingestion and hybrid retrieval
   kg/               order -> brand -> region -> policy graph
   services/         fake order system and payment gateway
   api.py, cli.py    front doors
 ui/app.py           Gradio sign-in, customer chat with photo upload and live order status, lead approval queue, how it works
 ui/backend.py       talks to the API over HTTP, or runs the service in process
+skills/             procedures the agent loads when a ticket fits one
+mcp_server/         the order tools over MCP
+lora/               training data, training and evaluation for the small intake model (own venv)
 evals/              golden set, red-team cards, retrieval set, runners
 fixtures/           seed customers and orders
 knowledge/policies/ the policy documents
@@ -216,6 +305,10 @@ All customers, orders and policies are synthetic, on purpose. The golden labels 
 - SQLite with a process-wide lock is fine for a demo and wrong for real traffic (use Postgres plus the Postgres checkpointer).
 - General questions are answered only from the policy documents. There's no tracking data, so "where is my order" gets delivered or on its way, never a date.
 - The customer's view polls every 10 seconds instead of getting a push, which is plenty for a demo.
+- Memory holds one preference. The team doesn't actually send emails or make calls here, the preference only shapes the reply and shows up for the lead.
+- Over MCP there's no photo upload and no approval step, so only small change-of-mind refunds can go through there.
+- The small intake model runs only where there's a GPU and the training environment, so the hosted demo always uses the full intake. Its training data is synthetic and was spot-checked, not fully reviewed.
+- Training the student (`lora/`) needs its own environment, see `lora/requirements.txt`; the app never installs torch.
 - The eval set is 39 hand-written cases. It catches regressions and the attacks it was written for, nothing beyond that.
 
 Built while working through the "Production-Ready AI Systems" course case study.

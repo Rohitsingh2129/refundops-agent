@@ -9,6 +9,7 @@ import pytest
 from app.agents import intake as intake_mod
 from app.agents.checker import check_reply
 from app.agents.intake import Case
+from app.graph import _clean
 from app.templates import fallback_reply
 from app.tickets import pending_approvals, start_ticket
 from tests.fakes import damaged, full_run
@@ -183,3 +184,11 @@ def test_asking_twice_doesnt_put_the_order_in_front_of_a_lead_twice(conn, run):
     assert [t["ticket_id"] for t in pending_approvals(g, conn)] == ["T1"]
     start_ticket(g, conn, "C002", where, [], ticket_id="T3", trace_dir=None)
     assert state(g, "T3")["facts"]["waiting_for_lead"] is True
+
+
+@pytest.mark.parametrize("dash", ["‐", "‑", "–", "—", "−"])
+def test_any_dash_in_5_7_days_passes_the_checker_after_cleanup(conn, dash):
+    # gpt-oss writes a non-breaking hyphen, which sent 15 of 39 groq replies to the template
+    text = _clean(f"Your refund of Rs 1,499 for order 4472 has been issued. It arrives in 5{dash}7 business days.")
+    assert "5-7 business days" in text
+    assert check_reply(text, [], "auto_refund", {"order_id": 4472, "refunded_inr": 1499}, set(), conn, "C001", "T-x").ok

@@ -103,11 +103,12 @@ def test_ineligible_order_never_reaches_the_agent(conn, make):
     assert any(c.startswith("refund-policy:v4:") for c in view["citations"])
 
 
-def test_agent_only_gets_the_two_judgment_tools(conn, make):
+def test_agent_only_gets_the_judgment_tools_and_its_skills(conn, make):
     text = "Your refund of Rs 1499 has been issued. It reaches your original payment method in 5-7 business days."
     g, model = make(full_run(4472, 1499), damaged(4472), text)
     start_ticket(g, conn, "C001", "lid snapped, order 4472", ["photo.jpg"], ticket_id="T9", trace_dir=None)
-    assert model.offered and all(names == {"search_policy", "issue_refund"} for names in model.offered)
+    # load_skill only hands back text, lookups stay with code
+    assert model.offered and all(names == {"load_skill", "search_policy", "issue_refund"} for names in model.offered)
     state = g.get_state({"configurable": {"thread_id": "T9"}}).values
     by = {(e["tool"], e["by"]) for e in state["tool_log"]}
     assert {("lookup_order", "system"), ("get_related_policies", "system"),

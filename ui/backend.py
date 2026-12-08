@@ -137,4 +137,4 @@ class LocalBackend:
     def reset(self, token: str) -> None:
         self._lead(token)
         with self.app.lock:
-            reset_data(self.app.conn, self.app.saver)
+            reset_data(self.app.conn, self.app.saver, self.app.store)
