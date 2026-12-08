@@ -111,6 +111,8 @@ def test_follow_up_ticket_gets_the_earlier_photos(blender, tmp_path):
     assert [Path(p).name for p in first] == ["photo-1.png"]
     assert [Path(p).name for p in second] == ["photo-2.jpg"]  # what this message showed
     assert [Path(p).name for p in ui.photos_for("T-bbb")] == ["photo-1.png", "photo-2.jpg"]  # what the lead sees
+    # and what the chat shows when it comes back after a sign in
+    assert [Path(p).name for p in ui.own_photos({"ticket_id": "T-bbb", "follow_up_of": "T-aaa"})] == ["photo-2.jpg"]
 
 
 def test_only_real_images_get_through(blender, tmp_path):
@@ -167,3 +169,27 @@ def test_every_order_has_a_hint_and_the_diagram_covers_the_graph(blender):
 
 def test_ui_builds(blender):
     assert isinstance(ui.build_ui(), gr.Blocks)
+
+
+def test_signing_back_in_brings_the_conversation_back(blender, tmp_path):
+    emily = signed_in(ui.CUSTOMER, "C002", config.CUSTOMER_PASSWORD)
+    lead = signed_in(ui.STAFF, "lead-test", "test-token")
+    _, _, pending = ui.show_pending(emily, {"text": "my blender from order 4471 arrived cracked",
+                                            "files": [photo(tmp_path)]}, [])
+    history, _ = ui.send(emily, pending, [])
+    ui.sign_out()
+    ui.decide(lead, ui.load_queue(lead)[2].value, "approve")
+
+    *_, chat, history = ui.sign_in(ui.CUSTOMER, "C002", config.CUSTOMER_PASSWORD)
+    assert history[0]["message"] == "my blender from order 4471 arrived cracked"
+    assert [Path(p).name for p in history[0]["photos"]] == ["photo-1.jpg"]
+    assert "Refunded after approval" in chat[2]["content"]  # as it stands now, not as it was
+    *_, chat, history = ui.sign_in(ui.CUSTOMER, "C001", config.CUSTOMER_PASSWORD)
+    assert history == [] and chat == []  # nobody else sees it
+
+    # a message the agent never finished says so instead of vanishing
+    conversation = blender.app.conn.execute("SELECT conversation_id FROM tickets").fetchone()[0]
+    blender.app.conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, conversation_id, customer_text) "
+                             "VALUES ('T-dead00', 'C002', 'open', ?, 'anyone there?')", (conversation,))
+    *_, chat, history = ui.sign_in(ui.CUSTOMER, "C002", config.CUSTOMER_PASSWORD)
+    assert history[-1] == {"message": "anyone there?", "photos": [], "error": ui.NOT_FINISHED}

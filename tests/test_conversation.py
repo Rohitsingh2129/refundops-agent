@@ -15,7 +15,7 @@ from app.kg.build import build_graph as build_kg
 from app.rag.retrieve import get_retriever
 from app.services.payments import PaymentGateway
 from app.templates import fallback_reply
-from app.tickets import start_ticket
+from app.tickets import latest_conversation, start_ticket
 from tests.fakes import ScriptedModel, full_run
 
 
@@ -194,3 +194,22 @@ def test_the_reply_writer_is_told_what_the_checker_will_demand(monkeypatch):
     must = next(line for line in seen[0].splitlines() if line.startswith("MUST:"))
     assert "4471 (BlendPro Power Blender)" in must and "Ask what went wrong" in must
     assert "still does everything under MUST" in seen[0]
+
+
+def test_signing_back_in_gets_the_latest_conversation_in_its_own_words(conn, run):
+    g, _ = run({"i want refund": case(), "i want refund\n4473, call me on [PHONE]": case(order_id=4473),
+                "refund 4472 please": case(order_id=4472)},
+               reply="Which order is this about? Your orders are 4473 and 4475. What went wrong?")
+    start_ticket(g, conn, "C003", "i want refund", [], ticket_id="T1", trace_dir=None)
+    conn.execute("UPDATE tickets SET created_at = datetime('now', '-2 hours') WHERE ticket_id = 'T1'")
+    start_ticket(g, conn, "C003", "i want refund", [], ticket_id="T2", trace_dir=None)
+    start_ticket(g, conn, "C001", "refund 4472 please", [], ticket_id="T3", trace_dir=None)
+    start_ticket(g, conn, "C003", "4473, call me on 98765 43210", [], ticket_id="T4", trace_dir=None)
+
+    back = latest_conversation(g, conn, "C003")
+    # the old conversation stays out, and so does the other customer
+    assert [t["ticket_id"] for t in back] == ["T2", "T4"]
+    # each message as they wrote it, not the joined text the agent read, and still masked
+    assert [t["customer_text"] for t in back] == ["i want refund", "4473, call me on [PHONE]"]
+    assert [t["ticket_id"] for t in latest_conversation(g, conn, "C001")] == ["T3"]
+    assert latest_conversation(g, conn, "C006") == []

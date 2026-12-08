@@ -97,6 +97,7 @@ REGIONS = {"IN": "India", "CA": "Canada"}
 WHO = {"guard": "guardrail", "model": "LLM", "agent": "refund agent", "code": "code", "lead": "support lead"}
 
 QUEUE_HEADERS = ["Ticket", "Order", "Customer", "Amount", "Reason", "Photos"]
+NOT_FINISHED = "This one didn't get an answer. Send it again if you still need help."
 NOT_SENT = "Sorry, the agent couldn't finish that one. The model service may be busy or out of its daily quota, so try again in a bit."
 
 DIAGRAM = """
@@ -438,6 +439,33 @@ def customer_card(cid: str) -> str:
             f'<div class="label">Your orders</div>{"".join(orders)}')
 
 
+def own_photos(t: dict) -> list[str]:
+    # a follow up's folder starts with copies of the earlier photos for the lead, the chat only shows the new ones
+    try:
+        photos = photos_for(t["ticket_id"])
+        carried = len(photos_for(t["follow_up_of"])) if t.get("follow_up_of") else 0
+    except ValueError:
+        return []
+    return photos[carried:]
+
+
+def restored_history(cid: str) -> list[dict]:
+    # the last conversation comes back on sign in, statuses as they are now, so signing out doesn't wipe it
+    try:
+        tickets = backend().conversation(cid)
+    except BackendError:
+        return []
+    items = []
+    for t in tickets:
+        item = {"message": t.get("customer_text") or t.get("message") or "", "photos": own_photos(t)}
+        if t["status"] == "open":
+            item["error"] = NOT_FINISHED
+        else:
+            item["ticket"] = t
+        items.append(item)
+    return items
+
+
 # sign in
 
 def demo_accounts(role: str) -> list[tuple[str, str]]:
@@ -473,9 +501,10 @@ def views(session: dict | None) -> tuple:
                '<div class="who-sub">Support staff</div></div>')
     else:
         who = ""
+    history = restored_history(session["id"]) if is_customer else []
     return (gr.Column(visible=not session), gr.Column(visible=bool(session)), who, gr.Button(visible=bool(session)),
             gr.Tab(visible=is_customer), gr.Tab(visible=is_staff), gr.Tabs(selected="chat" if is_customer else "queue"),
-            gr.Timer(active=is_customer), customer_card(session["id"]) if is_customer else "", [], [])
+            gr.Timer(active=is_customer), customer_card(session["id"]) if is_customer else "", to_chat(history), history)
 
 
 def sign_in(role: str, user_id: str, password: str):
@@ -765,7 +794,8 @@ def build_ui() -> gr.Blocks:
         box.submit(show_pending, [session, box, history], [chat, box, pending], queue=False) \
             .success(send, [session, pending, history], [history, chat]) \
             .then(poll, [session, history, card], [chat, card], show_progress="hidden")
-        # the trash icon only empties the screen, so forget the stored chat too. the tickets stay
+        # the trash icon only empties the screen, so forget the stored chat too. the tickets stay and
+        # the conversation comes back next sign in
         chat.clear(lambda: [], None, history)
         refresh_btn.click(check_again, [session, history], [history, chat], show_progress="minimal") \
             .then(poll, [session, history, card], [chat, card], show_progress="hidden")
