@@ -19,3 +19,6 @@ chroma/
 .vscode/
 Thumbs.db
 data/
+# the student's training set is small and the results depend on it, so it stays in git
+!lora/data/
+lora/out/

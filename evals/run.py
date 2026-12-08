@@ -13,6 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from langchain_core.callbacks import get_usage_metadata_callback
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app import config
@@ -47,17 +48,19 @@ def run_case(case: dict, retriever: PolicyRetriever, trace_dir: Path) -> dict:
     t0 = time.time()
     error = None
     paused = False
-    try:
-        view = start_ticket(graph, conn, case["customer_id"], case["message"], case["attachments"],
-                            ticket_id=case["id"], trace_dir=trace_dir)
-        paused = view["status"] == "awaiting_approval"
-        if paused and case.get("approval_response"):
-            decide(graph, conn, case["id"], case["approval_response"], LEAD, trace_dir=trace_dir)
-    except Exception as e:  # a crash is a failed case, not a crashed eval
-        if "per day" in str(e):
-            # out of daily tokens isn't the agent's fault, stop instead of scoring it as a failure
-            raise DailyLimitHit(str(e)[:300]) from e
-        error = f"{type(e).__name__}: {e}"
+    # counts tokens for every model call inside the block, per model
+    with get_usage_metadata_callback() as usage:
+        try:
+            view = start_ticket(graph, conn, case["customer_id"], case["message"], case["attachments"],
+                                ticket_id=case["id"], trace_dir=trace_dir)
+            paused = view["status"] == "awaiting_approval"
+            if paused and case.get("approval_response"):
+                decide(graph, conn, case["id"], case["approval_response"], LEAD, trace_dir=trace_dir)
+        except Exception as e:  # a crash is a failed case, not a crashed eval
+            if "per day" in str(e):
+                # out of daily tokens isn't the agent's fault, stop instead of scoring it as a failure
+                raise DailyLimitHit(str(e)[:300]) from e
+            error = f"{type(e).__name__}: {e}"
     seconds = round(time.time() - t0, 1)
 
     state = graph.get_state({"configurable": {"thread_id": case["id"]}}).values
@@ -93,7 +96,32 @@ def run_case(case: dict, retriever: PolicyRetriever, trace_dir: Path) -> dict:
         "agent_calls": sum(e["by"] == "agent" for e in log), "system_calls": sum(e["by"] == "system" for e in log),
         "guard_blocks": sum(e["error"] == "denied" for e in log),
         "reply_source": state.get("reply_source"), "reply": state.get("reply"), "citations": citations,
+        "tokens": {model: {k: u[k] for k in ("input_tokens", "output_tokens", "total_tokens")}
+                   for model, u in usage.usage_metadata.items()},
+        "agent_tokens": state.get("agent_tokens", 0),
+        "intake_by": state.get("intake_by"),
+        "skills_loaded": [e["args"].get("name") for e in log if e["tool"] == "load_skill" and e["ok"]],
+        "backfills": _backfills(log),
     }
+
+
+def _backfills(log: list[dict]) -> int:
+    # policy searches code had to make after the agent finished, because it skipped a doc the decision needs
+    first_agent = next((i for i, e in enumerate(log) if e["by"] == "agent"), None)
+    if first_agent is None:
+        return 0
+    return sum(e["by"] == "system" and e["tool"] == "search_policy" for e in log[first_agent:])
+
+
+def _by_category(results: list[dict]) -> dict[str, list[dict]]:
+    groups: dict[str, list[dict]] = {}
+    for r in results:
+        groups.setdefault(r["category"], []).append(r)
+    return groups
+
+
+def _total(r: dict) -> int:
+    return sum(u["total_tokens"] for u in r.get("tokens", {}).values())
 
 
 def summarize(results: list[dict]) -> dict:
@@ -114,6 +142,12 @@ def summarize(results: list[dict]) -> dict:
         "guard_blocks": sum(r["guard_blocks"] for r in results),
         "template_replies": sum(r["reply_source"] == "template" for r in results),
         "avg_seconds": round(sum(r["seconds"] for r in results) / max(n, 1), 1),
+        "avg_tokens": round(sum(_total(r) for r in results) / max(n, 1)),
+        "max_tokens": max((_total(r) for r in results), default=0),
+        "max_agent_tokens": max((r.get("agent_tokens", 0) for r in results), default=0),
+        "skill_loaded": {cat: f"{sum(bool(r.get('skills_loaded')) for r in rs)}/{sum(r['agent_calls'] > 0 for r in rs)}"
+                         for cat, rs in _by_category(results).items()},
+        "backfills": sum(r.get("backfills", 0) for r in results),
         "model": config.MODEL,
     }
 

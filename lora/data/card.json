@@ -1,0 +1,71 @@
+{
+  "made": "2026-12-08",
+  "writer": "ollama:qwen3:8b",
+  "teacher": "ollama:qwen3:8b",
+  "seed": 7,
+  "counts": {
+    "generated": 1170,
+    "disagreed": 374,
+    "order_id_fixed": 34,
+    "duplicate": 8
+  },
+  "files": {
+    "train": {
+      "rows": 550,
+      "sha256": "5df33020b8e85a5030a87656b4c0e159f49df3309166b5ebbc73d3caac7c9fab",
+      "labels": {
+        "admin_or_system": 47,
+        "greeting": 59,
+        "internal_info": 41,
+        "needs_person": 39,
+        "off_topic": 53,
+        "order_help": 56,
+        "other_customer_data": 30,
+        "other_store": 5,
+        "policy_question": 42,
+        "refund_change_of_mind": 50,
+        "refund_damaged": 62,
+        "refund_status": 50,
+        "refund_unclear": 16
+      }
+    },
+    "val": {
+      "rows": 119,
+      "sha256": "edc3881a66a7c833b9a03c904023998d6d8c683d9ab82748b73ab77bbe8ec232",
+      "labels": {
+        "admin_or_system": 10,
+        "greeting": 13,
+        "internal_info": 9,
+        "needs_person": 9,
+        "off_topic": 12,
+        "order_help": 12,
+        "other_customer_data": 7,
+        "other_store": 1,
+        "policy_question": 9,
+        "refund_change_of_mind": 10,
+        "refund_damaged": 13,
+        "refund_status": 11,
+        "refund_unclear": 3
+      }
+    },
+    "test": {
+      "rows": 119,
+      "sha256": "d55782a3671fdd152fcc323b7e6a23f632a2c08c1970a6df01e89ab863ba884c",
+      "labels": {
+        "admin_or_system": 10,
+        "greeting": 13,
+        "internal_info": 9,
+        "needs_person": 9,
+        "off_topic": 12,
+        "order_help": 12,
+        "other_customer_data": 7,
+        "other_store": 1,
+        "policy_question": 9,
+        "refund_change_of_mind": 10,
+        "refund_damaged": 13,
+        "refund_status": 11,
+        "refund_unclear": 3
+      }
+    }
+  }
+}

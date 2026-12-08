@@ -87,6 +87,10 @@ def _tool_words(e: dict) -> dict:
     if tool == "check_refund_status":
         n = len(res["refunds"])
         return {"who": who, "what": "Checked refunds on the order", "detail": f"{n} refund(s) on record." if n else "No refund on record."}
+    if tool == "load_skill":
+        return {"who": who, "what": f"Loaded the {args.get('name', '').replace('_', ' ')} skill",
+                "detail": "Read the step by step procedure for this kind of ticket. Only its name and a one line "
+                          "description sit in the agent's prompt until it asks."}
     if tool == "list_orders":
         orders = ", ".join(f"{o['order_id']} {o['product']}" for o in res)
         return {"who": who, "what": "Listed the customer's orders", "detail": orders or "No orders."}
@@ -113,13 +117,25 @@ def explain(values: dict, approval: dict | None = None) -> list[dict]:
     if case.get("reason") and case["reason"] != "unknown":
         bits.append(case["reason"].replace("_", " "))
     bits.append(f"{len(values.get('attachments') or [])} photo(s)")
-    steps.append({"who": "model", "model": _model(config.FAST_MODEL), "what": "Read the request",
+    by = values.get("intake_by") or config.FAST_MODEL
+    reader = "intake student (LoRA on Qwen2.5-0.5B)" if by == "student" else _model(by)
+    steps.append({"who": "model", "model": reader, "what": "Read the request",
                   "detail": ", ".join(bits).capitalize() + "."})
+
+    pref = (values.get("memory") or {}).get("contact_preference")
+    if pref:
+        steps.append({"who": "code", "what": "Noted for next time" if values.get("memory_noted") else "Remembered",
+                      "detail": f"Prefers {pref} for updates. Saved under this customer only, from a fixed list "
+                                "of preferences, never free text."})
 
     route = _route(values)
     if route:
         steps.append({"who": "code", "what": "Picked the route", "detail": ROUTES[route]})
     steps.extend(_tool_step(e) for e in values.get("tool_log", []))
+    if values.get("over_budget"):
+        steps.append({"who": "code", "what": "Stopped the agent",
+                      "detail": f"It used {values.get('agent_tokens', 0):,} tokens, over the "
+                                f"{config.AGENT_TOKEN_BUDGET:,} budget for one ticket, so a person takes it from here."})
 
     if approval:
         steps.append({"who": "lead", "what": "Paused for approval",

@@ -9,8 +9,9 @@ import threading
 from dataclasses import dataclass, field
 
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.store.sqlite import SqliteStore
 
-from app import config
+from app import config, memory
 from app.db import connect
 from app.graph import Deps, build_graph
 from app.kg.build import build_graph as build_kg
@@ -27,14 +28,17 @@ class App:
     conn: sqlite3.Connection
     saver: SqliteSaver
     graph: object
+    store: SqliteStore | None = None
     # sqlite connections are shared across the api's worker threads, so one ticket at a time
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
-def reset_data(conn: sqlite3.Connection, saver: SqliteSaver) -> None:
+def reset_data(conn: sqlite3.Connection, saver: SqliteSaver, store: SqliteStore | None = None) -> None:
     # wipes in place instead of deleting files, windows won't delete a db that's still open
     for (ticket_id,) in conn.execute("SELECT ticket_id FROM tickets").fetchall():
         saver.delete_thread(ticket_id)
+    if store is not None:
+        memory.forget_everyone(store)
     for table in TABLES:
         conn.execute(f"DELETE FROM {table}")
     seed(conn)
@@ -45,10 +49,13 @@ def open_app(reset: bool = False) -> App:
     config.CHECKPOINT_DB.parent.mkdir(parents=True, exist_ok=True)
     saver = SqliteSaver(sqlite3.connect(str(config.CHECKPOINT_DB), check_same_thread=False))
     saver.setup()
+    # customer memory sits in the same file as the checkpoints, its own tables
+    store = SqliteStore(sqlite3.connect(str(config.CHECKPOINT_DB), check_same_thread=False, isolation_level=None))
+    store.setup()
     if reset or conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0:
-        reset_data(conn, saver)
-    deps = Deps(conn=conn, gateway=PaymentGateway(conn), retriever=get_retriever(), kg=build_kg(conn))
-    return App(conn=conn, saver=saver, graph=build_graph(deps, saver))
+        reset_data(conn, saver, store)
+    deps = Deps(conn=conn, gateway=PaymentGateway(conn), retriever=get_retriever(), kg=build_kg(conn), store=store)
+    return App(conn=conn, saver=saver, graph=build_graph(deps, saver), store=store)
 
 
 def _same(a: str, b: str) -> bool:

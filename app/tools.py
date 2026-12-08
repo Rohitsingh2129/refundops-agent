@@ -11,7 +11,7 @@ import networkx as nx
 from langchain_core.tools import InjectedToolArg, tool
 from pydantic import BaseModel
 
-from app import policy
+from app import policy, skills
 from app.kg.build import related_policies
 from app.rag.retrieve import PolicyRetriever
 from app.services.orders import get_order
@@ -25,7 +25,7 @@ class Session(BaseModel):
     region: str
     reason: policy.Reason | None = None
     has_photo: bool = False
-    role: Literal["refund_agent", "status_agent"] = "refund_agent"
+    role: Literal["refund_agent", "status_agent", "mcp_client"] = "refund_agent"
 
 
 @dataclass
@@ -97,4 +97,14 @@ def check_refund_status(order_id: int, rt: Rt) -> dict:
     }
 
 
-TOOLS = {t.name: t for t in (lookup_order, get_related_policies, search_policy, issue_refund, check_refund_status)}
+@tool
+def load_skill(name: str, rt: Rt) -> str:
+    """Load the step by step procedure for one of the skills listed under SKILLS. Call it first when a
+    skill fits the ticket, then follow it."""
+    # every tool gets the runtime, this one just doesn't need it
+    body = skills.load(name)
+    return body if body else f"No skill called {name}. Available: {', '.join(skills.names())}"
+
+
+TOOLS = {t.name: t for t in (lookup_order, get_related_policies, search_policy, issue_refund, check_refund_status,
+                             load_skill)}

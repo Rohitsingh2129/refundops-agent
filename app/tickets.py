@@ -10,6 +10,7 @@ from langgraph.types import Command
 
 from app import config
 from app.input_guard import mask_pii, prepare
+from app.observability import run_config
 from app.trace import explain
 
 MAX_NOTE_CHARS = 500
@@ -62,7 +63,7 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
     conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, follow_up_of, conversation_id, customer_text) "
                  "VALUES (?, ?, 'open', ?, ?, ?)", (ticket_id, customer_id, earlier, conversation, own_text))
     conn.commit()
-    graph.invoke(state, _config(ticket_id))
+    graph.invoke(state, run_config(ticket_id, customer_id, conversation))
     return _sync(graph, conn, ticket_id, trace_dir)
 
 
@@ -76,7 +77,9 @@ def decide(graph, conn, ticket_id: str, decision: str, approver: str, note: str 
     if _pending_interrupt(graph, ticket_id) is None:
         raise NotAwaitingApproval(ticket_id)
     # approver comes from whoever is logged in as a lead, never from anything the model or customer wrote
-    graph.invoke(Command(resume={"decision": decision, "approver": approver, "note": note}), _config(ticket_id))
+    row = conn.execute("SELECT customer_id, conversation_id FROM tickets WHERE ticket_id = ?", (ticket_id,)).fetchone()
+    graph.invoke(Command(resume={"decision": decision, "approver": approver, "note": note}),
+                 run_config(ticket_id, row and row["customer_id"], row and row["conversation_id"]))
     return _sync(graph, conn, ticket_id, trace_dir)
 
 

@@ -11,8 +11,11 @@ from app.services.orders import get_order
 from app.tools import TOOLS, Runtime
 
 PERMISSIONS = {
-    "refund_agent": {"lookup_order", "get_related_policies", "search_policy", "issue_refund", "check_refund_status"},
+    "refund_agent": {"lookup_order", "get_related_policies", "search_policy", "issue_refund", "check_refund_status",
+                     "load_skill"},
     "status_agent": {"lookup_order", "check_refund_status", "search_policy"},
+    # outside AI apps over MCP. no skills, and big refunds are refused on that side, see mcp_server
+    "mcp_client": {"lookup_order", "check_refund_status", "search_policy", "issue_refund"},
 }
 MAX_PAYMENT_ATTEMPTS = 3
 NOT_FOUND = "No order with that number was found on this account."

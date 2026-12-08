@@ -13,6 +13,10 @@ from app.agents.intake import order_number_in
     ("Rs 1,00,000 on 4473", 4473),
     ("Rs 6499 please", None),       # an amount, not an order
     ("pay me INR 2000", None),
+    ("Refund for 1500 INR toaster", None),
+    ("paid 2999 rupees for order 4471", 4471),
+    ("it cost 1599/- and its 4475", 4475),
+    ("2999rs kettle, order 4472", 4472),
     ("order 4471 and 4472", None),  # two candidates, don't guess
     ("no number here", None),
 ])

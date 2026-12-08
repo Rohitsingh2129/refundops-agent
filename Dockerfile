@@ -15,6 +15,8 @@ COPY evals evals
 COPY fixtures fixtures
 COPY knowledge knowledge
 COPY scripts scripts
+COPY skills skills
+COPY mcp_server mcp_server
 
 # pull the embedding model at build time, so the first request isn't stuck downloading it
 RUN python -c "from app.rag.retrieve import get_embedder; get_embedder()"

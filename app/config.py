@@ -23,6 +23,15 @@ MODEL = os.getenv("MODEL", "ollama:qwen3:8b")
 # model has its own rate limit, so this also splits the load across two budgets
 FAST_MODEL = os.getenv("FAST_MODEL", MODEL)
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "6"))
+# a second model for when the main one is down, out of quota or the key is wrong. empty means none
+FALLBACK_MODEL = os.getenv("FALLBACK_MODEL", "")
+# tokens the refund agent may spend on one ticket before a person takes over. the steps cap stops
+# a loop, this stops a few huge turns
+AGENT_TOKEN_BUDGET = int(os.getenv("AGENT_TOKEN_BUDGET", "20000"))
+# the small fine tuned intake model from lora/, served on localhost. empty means always use FAST_MODEL
+STUDENT_URL = os.getenv("STUDENT_URL", "")
+STUDENT_MIN_CONF = float(os.getenv("STUDENT_MIN_CONF", "0.9"))
+STUDENT_TIMEOUT = float(os.getenv("STUDENT_TIMEOUT", "2"))
 REASONING_EFFORT = os.getenv("REASONING_EFFORT", "low")
 
 # "token:lead_id" pairs, comma separated. the dev default is only for my laptop, the server sets its own

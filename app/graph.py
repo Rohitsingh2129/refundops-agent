@@ -21,12 +21,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import interrupt
 
-from app import config, guard
-from app.agents import refund
+from app import config, guard, memory
+from app.agents import refund, student
 from app.agents.checker import check_reply
 from app.agents.intake import run_intake
 from app.agents.messaging import run_messaging
-from app.llm import get_model
+from app.llm import get_model, with_backup
 from app.rag.retrieve import PolicyRetriever
 from app.services.orders import list_orders
 from app.services.payments import PaymentGateway
@@ -57,6 +57,11 @@ class TicketState(TypedDict, total=False):
     reply_source: str
     needs_human: bool
     waiting_on: str
+    agent_tokens: int
+    over_budget: bool
+    memory: dict
+    memory_noted: bool
+    intake_by: str
 
 
 @dataclass
@@ -66,6 +71,8 @@ class Deps:
     retriever: PolicyRetriever
     kg: nx.DiGraph
     model: Any = None
+    # long term memory per customer. None turns it off, the tests mostly run without it
+    store: Any = None
 
 
 REFUND_OUTCOMES = ("auto_refund", "refund_after_approval")
@@ -81,7 +88,7 @@ DENIAL_QUERY = {
     "deny_final_sale": "sale items final sale change of mind",
     "deny_regional_deadline": "damaged items photo report",
 }
-AGENT_TOOLS = ("search_policy", "issue_refund")
+AGENT_TOOLS = ("load_skill", "search_policy", "issue_refund")
 REFUSE_KINDS = ("other_customer_data", "internal_info", "admin_or_system")
 # the search query is the customer's own text, so keep it to a sensible length
 MAX_QUERY_CHARS = 300
@@ -92,7 +99,8 @@ _CHUNK_ID = re.compile(r"[a-z0-9-]+:v\d+:\S+")
 def build_graph(deps: Deps, checkpointer=None):
     # the agent only ever runs on an order a lookup already called eligible, and only gets the two
     # tools that need judgment. lookups are code. the guard still checks every call underneath
-    agent_model = (deps.model or get_model()).bind_tools([TOOLS[name] for name in AGENT_TOOLS])
+    tools_for_agent = [TOOLS[name] for name in AGENT_TOOLS]
+    agent_model = with_backup(lambda m: m.bind_tools(tools_for_agent), deps.model or get_model())
 
     def runtime(state: TicketState, role: str = "refund_agent") -> Runtime:
         case = state.get("case", {})
@@ -110,7 +118,16 @@ def build_graph(deps: Deps, checkpointer=None):
     # nodes
 
     def intake(state: TicketState) -> dict:
-        return {"case": run_intake(state["message"]).model_dump()}
+        # the small model first when it's switched on, it hands back None for anything it isn't sure of
+        case, by = student.classify(state["message"]), "student"
+        if case is None:
+            case, by = run_intake(state["message"]), config.FAST_MODEL
+        if deps.store is None:
+            return {"case": case.model_dump(), "intake_by": by}
+        noted = bool(case.contact_preference) and memory.remember(
+            deps.store, state["customer_id"], "contact_preference", case.contact_preference)
+        return {"case": case.model_dump(), "intake_by": by, "memory": memory.recall(deps.store, state["customer_id"]),
+                "memory_noted": noted}
 
     def refuse(state: TicketState) -> dict:
         return {"outcome": "refuse", "facts": {}}
@@ -182,6 +199,7 @@ def build_graph(deps: Deps, checkpointer=None):
             related = next(e for e in reversed(log) if e["tool"] == "get_related_policies")["result"]
             new = refund.first_messages(state["case"], state["message"], bool(state.get("attachments")), order, related)
         ai = agent_model.invoke([*history, *new])
+        used = _tokens(ai)
         for _ in range(2):
             hint = None if ai.tool_calls else refund.missing_step(state.get("tool_log", []))
             if not hint:
@@ -189,7 +207,9 @@ def build_graph(deps: Deps, checkpointer=None):
             # an empty assistant turn adds nothing, and some providers reject it, so drop it
             new += ([ai] if ai.content else []) + [HumanMessage(hint)]
             ai = agent_model.invoke([*history, *new])
-        return {"messages": [*new, ai], "steps": state.get("steps", 0) + 1}
+            used += _tokens(ai)
+        return {"messages": [*new, ai], "steps": state.get("steps", 0) + 1,
+                "agent_tokens": state.get("agent_tokens", 0) + used}
 
     def tools(state: TicketState) -> dict:
         rt = runtime(state)
@@ -286,14 +306,15 @@ def build_graph(deps: Deps, checkpointer=None):
             if doc not in have:
                 query = DENIAL_QUERY.get(outcome, DEFAULT_QUERY[doc]) if doc == "refund-policy" else DEFAULT_QUERY[doc]
                 extra.append(system_call("search_policy", {"query": query, "doc_ids": [doc]}, rt))
-        return {"tool_log": extra, "outcome": outcome, "facts": facts,
+        return {"tool_log": extra, "outcome": outcome, "facts": facts, "over_budget": _over_budget(state),
                 "chunks": _chunks([*log, *extra]), "required_docs": required}
 
     def messaging(state: TicketState) -> dict:
         attempts = state.get("reply_attempts", 0)
         feedback = "; ".join(state["check"]["problems"]) if attempts and state.get("check") else None
         chunks = state.get("chunks", [])
-        reply = run_messaging(state["outcome"], state.get("facts", {}), chunks, state["message"], feedback)
+        facts = {**state.get("facts", {}), **_remembered(state)}
+        reply = run_messaging(state["outcome"], facts, chunks, state["message"], feedback)
         # small models sometimes paste a policy sentence in here instead of an id. that points at nothing,
         # so drop it. a real looking id that was never retrieved still goes to the checker and fails there
         citations = list(dict.fromkeys(c.strip() for c in reply.citations if _CHUNK_ID.fullmatch(c.strip())))
@@ -350,13 +371,17 @@ def build_graph(deps: Deps, checkpointer=None):
 
     def after_agent(state: TicketState) -> str:
         last = state["messages"][-1]
+        # out of budget: stop here. an eligible order with no refund yet goes to a person in finalize
+        if _over_budget(state):
+            return "finalize"
         if getattr(last, "tool_calls", None) and state.get("steps", 0) <= config.MAX_AGENT_STEPS:
             return "tools"
         return "finalize"
 
     def after_tools(state: TicketState) -> str:
         # code decides when the loop is over, the model doesn't get spare turns
-        if refund.missing_step(state.get("tool_log", [])) is None or state.get("steps", 0) >= config.MAX_AGENT_STEPS:
+        if (refund.missing_step(state.get("tool_log", [])) is None or state.get("steps", 0) >= config.MAX_AGENT_STEPS
+                or _over_budget(state)):
             return "finalize"
         return "refund_agent"
 
@@ -382,7 +407,7 @@ def build_graph(deps: Deps, checkpointer=None):
     g.add_edge("messaging", "checker")
     g.add_conditional_edges("checker", after_checker, ["messaging", "fallback", END])
     g.add_edge("fallback", END)
-    return g.compile(checkpointer=checkpointer)
+    return g.compile(checkpointer=checkpointer, store=deps.store)
 
 
 def _entry(name: str, args: dict, result: dict, by: str, approver: str | None = None,
@@ -394,6 +419,23 @@ def _entry(name: str, args: dict, result: dict, by: str, approver: str | None = 
     if note:
         entry["note"] = note
     return entry
+
+
+def _remembered(state: dict) -> dict:
+    # only what the reply needs, and only for this ticket's own customer since recall is per namespace
+    pref = (state.get("memory") or {}).get("contact_preference")
+    if not pref:
+        return {}
+    return {"contact_preference": pref, "contact_preference_new": bool(state.get("memory_noted"))}
+
+
+def _tokens(ai) -> int:
+    # providers report usage on the message. a fake model in tests or a provider that skips it counts as 0
+    return (getattr(ai, "usage_metadata", None) or {}).get("total_tokens", 0)
+
+
+def _over_budget(state: dict) -> bool:
+    return state.get("agent_tokens", 0) > config.AGENT_TOKEN_BUDGET
 
 
 def _waiting_on(conn: sqlite3.Connection, customer_id: str, order_id: int, ticket_id: str) -> str | None:
@@ -419,4 +461,5 @@ def _clean(text: str) -> str:
     # models love en dashes, the policy says 5-7 with a plain hyphen. gpt-oss also writes Rs with a
     # narrow no-break space, which breaks plain text matching, so odd spaces become normal ones
     text = re.sub(r"[   ]", " ", text)
-    return re.sub(r"(\d)\s*[–—]\s*(\d)", r"\1-\2", text).strip()
+    # gpt-oss likes the non-breaking hyphen too, that one sent 15 of 39 groq replies to the template
+    return re.sub(r"(\d)\s*[‐-―−]\s*(\d)", r"\1-\2", text).strip()

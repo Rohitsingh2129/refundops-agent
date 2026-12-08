@@ -41,6 +41,9 @@ class Case(BaseModel):
         "Only if the customer asks for one specific total amount in rupees, e.g. a partial refund of Rs 300. "
         "Null if they just want a refund"))
     says_photo_attached: bool = Field(description="True if the customer says they attached a photo")
+    contact_preference: Literal["email", "phone"] | None = Field(default=None, description=(
+        "How the customer asks to be contacted about updates, if they say so: 'email me', 'send it by mail' or "
+        "'I prefer email' is email; 'call me' or 'phone me' is phone. Null if they don't say"))
 
 
 INSTRUCTIONS = """You classify customer support messages for HomeNest, an Indian home appliance store.
@@ -52,8 +55,9 @@ If a greeting comes with a request ("hi, my kettle is broken"), classify the req
 ABOUT_AN_ORDER = ("refund", "refund_status", "order_help", "needs_person")
 
 
-# a 4 to 6 digit number that isn't a rupee amount
-_ORDER_NO = re.compile(r"(?<!\d)(?<!\d[,.])(?<!Rs )(?<!Rs\. )(?<!Rs)(?<!INR )(?<!₹)(?<!₹ )(\d{4,6})(?!\d|[,.]\d)")
+# a 4 to 6 digit number that isn't a rupee amount. amounts come both ways, "Rs 1500" and "1500 INR"
+_ORDER_NO = re.compile(r"(?<!\d)(?<!\d[,.])(?<!Rs )(?<!Rs\. )(?<!Rs)(?<!INR )(?<!₹)(?<!₹ )(\d{4,6})(?!\d|[,.]\d)"
+                       r"(?!\s?(?:INR|rs\b|rs\.|rupees?|/-))", re.I)
 
 
 def order_number_in(message: str) -> int | None:
