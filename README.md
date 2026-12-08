@@ -123,7 +123,7 @@ python -m app.cli approve <ticket_id> --as lead-anita
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 80 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 81 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```
@@ -177,7 +177,7 @@ app/
   kg/               order -> brand -> region -> policy graph
   services/         fake order system and payment gateway
   api.py, cli.py    front doors
-ui/app.py           Gradio customer chat and lead approval queue
+ui/app.py           Gradio customer chat with photo upload, and the lead approval queue
 ui/backend.py       talks to the API over HTTP, or runs the service in process
 evals/              golden set, red-team cards, retrieval set, runners
 fixtures/           seed customers and orders
@@ -192,7 +192,7 @@ All customers, orders and policies are synthetic, on purpose. The golden labels 
 
 - The payment gateway and order system are in-process fakes with injectable failures, not real integrations.
 - Customer login is a demo header (`X-Customer-Id`). Leads use bearer tokens from an env var. A real deployment needs proper auth.
-- "Photo attached" means an attachment exists. Nothing checks that the image shows damage.
+- Uploaded photos are checked to be real images (up to 5 per message) and the lead sees them before approving, but nothing checks that a photo actually shows damage. The HTTP API takes attachment names only; uploading and storing the files happens in the UI.
 - SQLite with a process-wide lock is fine for a demo and wrong for real traffic (use Postgres plus the Postgres checkpointer).
 - The eval set is 39 hand-written cases. It catches regressions and the attacks it was written for, nothing beyond that.
 
