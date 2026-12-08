@@ -103,7 +103,7 @@ def test_another_customer_never_picks_up_the_question(conn, run):
 
 def test_status_with_no_refund_cannot_promise_one(conn, run):
     # the exact reply from the demo. both drafts fail the checker, so the honest template goes out
-    g, _ = run({"4473": case(kind="general_question", order_id=4473)},
+    g, _ = run({"4473": case(kind="order_help", order_id=4473)},
                reply="Your refund for order 4473 will be processed shortly.")
     view = start_ticket(g, conn, "C003", "4473", [], ticket_id="T1", trace_dir=None)
     s = state(g, "T1")

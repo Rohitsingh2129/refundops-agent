@@ -69,8 +69,7 @@ def test_handlers_need_the_right_session(blender):
         ui.decide(emily, "T-0123456789", "approve")
     with pytest.raises(gr.Error):
         ui.reset(emily)
-    with pytest.raises(gr.Error):
-        ui.decide(signed_in(ui.STAFF, "lead-test", "test-token"), None, "approve")
+    assert ui.decide(signed_in(ui.STAFF, "lead-test", "test-token"), None, "approve")[0] == "**Pick a ticket first.**"
 
 
 def test_full_approval_flow_with_a_photo(blender, tmp_path):

@@ -15,7 +15,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app import config, tickets
-from app.service import App, check_customer, check_staff, lead_for, list_customers, open_app, reset_data
+from app.service import (App, check_customer, check_staff, customer_orders, lead_for, list_customers, open_app,
+                         reset_data)
 
 state: dict[str, App] = {}
 
@@ -38,6 +39,8 @@ class NewTicket(BaseModel):
 
 class Decision(BaseModel):
     decision: str = Field(pattern="^(approve|reject)$")
+    # why it was rejected, shown to the customer
+    note: str | None = Field(default=None, max_length=tickets.MAX_NOTE_CHARS)
 
 
 class Login(BaseModel):
@@ -83,6 +86,11 @@ def read_ticket(ticket_id: str, customer_id: str = Depends(customer), app: App =
     return view
 
 
+@api.get("/orders")
+def my_orders(customer_id: str = Depends(customer), app: App = Depends(get_app)):
+    return customer_orders(app.conn, customer_id)
+
+
 @api.get("/approvals")
 def approvals(lead_id: str = Depends(lead), app: App = Depends(get_app)):
     return tickets.pending_approvals(app.graph, app.conn)
@@ -92,7 +100,7 @@ def approvals(lead_id: str = Depends(lead), app: App = Depends(get_app)):
 def decide(ticket_id: str, body: Decision, lead_id: str = Depends(lead), app: App = Depends(get_app)):
     with app.lock:
         try:
-            return tickets.decide(app.graph, app.conn, ticket_id, body.decision, approver=lead_id)
+            return tickets.decide(app.graph, app.conn, ticket_id, body.decision, approver=lead_id, note=body.note)
         except tickets.NotAwaitingApproval:
             raise HTTPException(409, "ticket is not waiting for approval")
 

@@ -93,3 +93,23 @@ def test_http_backend_signs_in_through_the_api(client_for, monkeypatch):
         assert b.staff_login("lead-test", "test-token") == "lead-test"
         with pytest.raises(Unauthorized, match="don't match"):
             b.customer_login("C002", "nope")
+        assert {o["order_id"] for o in b.orders("C002")} == {4471, 4476}
+
+
+def test_rejection_note_and_the_customers_order_list(client_for):
+    text = ("A support lead reviewed your request and couldn't approve a refund. "
+            "BlendPro's warranty may still offer you a free replacement.")
+    with client_for(4471, 6499, text) as client:
+        r = client.post("/tickets", json={"message": "jar cracked, order 4471", "attachments": ["p.jpg"]},
+                        headers={"X-Customer-Id": "C002"})
+        tid = r.json()["ticket_id"]
+        too_long = {"decision": "reject", "note": "x" * 501}
+        assert client.post(f"/approvals/{tid}", json=too_long, headers=LEAD).status_code == 422
+        r = client.post(f"/approvals/{tid}", json={"decision": "reject", "note": "Wear from use."}, headers=LEAD)
+        assert r.status_code == 200 and r.json()["lead_note"] == "Wear from use."
+
+        orders = client.get("/orders", headers={"X-Customer-Id": "C002"}).json()
+        assert next(o for o in orders if o["order_id"] == 4471)["refund"] == {"state": "rejected", "note": "Wear from use."}
+        assert client.get("/orders").status_code == 422  # no customer, no list
+        # the list behind the login screen never carries refund details or notes
+        assert all("refund" not in o for p in client.get("/customers").json() for o in p["orders"])

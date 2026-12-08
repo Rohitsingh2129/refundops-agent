@@ -13,7 +13,8 @@ def fallback_reply(outcome: str, facts: dict) -> str:
         "refund_after_approval": f"A support lead approved your refund of Rs {facts.get('refunded_inr')} for order {order}, "
                                  f"and it has been issued. {ARRIVAL}{warranty}",
         "refund_rejected_by_lead": f"A support lead reviewed your request for order {order} and could not approve a refund. "
-                                   f"Our team is happy to help with other options.{warranty}",
+                                   + (f"Their note: {facts['lead_note']} " if facts.get("lead_note") else "")
+                                   + f"Our team is happy to help with other options.{warranty}",
         "info_only": (f"Order {order} has a refund on record. {ARRIVAL}" if facts.get("refunds") else
                       f"There's no refund on order {order} yet. If something's wrong with it, tell us what happened "
                       "and we'll take a look."),
@@ -27,6 +28,11 @@ def fallback_reply(outcome: str, facts: dict) -> str:
                                   f"and order {order} is past that.",
         "escalate": "Thanks for reaching out. A member of our team will look at this and get back to you.",
         "refuse": "Sorry, I can't help with that. I'm happy to help with questions about your own orders.",
+        "greeting": "Hi, thanks for getting in touch with HomeNest. How can I help with your orders today?",
+        "off_topic": "Sorry, I can only help with HomeNest orders, refunds, returns and our store policies. "
+                     "Is there anything there I can help with?",
+        "policy_answer": "I couldn't put together a clear answer to that just now. Our team can help, or if it's "
+                         "about a specific order, tell me the order number and what happened.",
     }
     if outcome == "ask_for_info":
         missing = facts.get("missing")

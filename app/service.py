@@ -78,6 +78,35 @@ def check_customer(conn: sqlite3.Connection, customer_id: str, password: str) ->
     return next((c for c in list_customers(conn) if c["customer_id"] == customer_id.strip().upper()), None)
 
 
+def customer_orders(conn: sqlite3.Connection, customer_id: str) -> list[dict]:
+    # one customer's orders and where each refund stands now, so their order list updates after a lead decides.
+    # not part of list_customers on purpose, that one feeds the login screen and lead notes don't belong there
+    orders = conn.execute("""SELECT o.order_id, p.name AS product, o.amount_inr, o.status,
+                                    (SELECT COALESCE(SUM(r.amount_inr), 0) FROM refunds r
+                                     WHERE r.order_id = o.order_id) AS refunded_inr
+                             FROM orders o JOIN products p USING (product_id)
+                             WHERE o.customer_id = ? ORDER BY o.order_id""", (customer_id,)).fetchall()
+    # newest decision per order wins, so asking again after a no shows as waiting again
+    latest = {}
+    for t in conn.execute("""SELECT order_id, status, lead_note FROM tickets
+                             WHERE customer_id = ? AND order_id IS NOT NULL
+                               AND (status = 'awaiting_approval' OR outcome = 'refund_rejected_by_lead')
+                             ORDER BY rowid""", (customer_id,)):
+        latest[t["order_id"]] = t
+    out = []
+    for o in orders:
+        item = {k: o[k] for k in ("order_id", "product", "amount_inr", "status")}
+        t = latest.get(o["order_id"])
+        if o["refunded_inr"]:
+            item["refund"] = {"state": "refunded", "amount_inr": o["refunded_inr"]}
+        elif t is not None and t["status"] == "awaiting_approval":
+            item["refund"] = {"state": "awaiting_approval"}
+        elif t is not None:
+            item["refund"] = {"state": "rejected", "note": t["lead_note"]}
+        out.append(item)
+    return out
+
+
 def list_customers(conn: sqlite3.Connection) -> list[dict]:
     # demo login screen needs the list. a real app would have proper accounts instead
     rows = conn.execute("SELECT customer_id, name, region FROM customers ORDER BY customer_id").fetchall()

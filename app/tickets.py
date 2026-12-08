@@ -12,6 +12,7 @@ from app import config
 from app.input_guard import prepare
 from app.trace import explain
 
+MAX_NOTE_CHARS = 500
 TRACE_FIELDS = ("ticket_id", "customer_id", "region", "message", "pii_masked", "flags", "case", "tool_log",
                 "outcome", "facts", "citations", "reply", "check", "reply_source", "needs_human")
 
@@ -60,14 +61,17 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
     return _sync(graph, conn, ticket_id, trace_dir)
 
 
-def decide(graph, conn, ticket_id: str, decision: str, approver: str, trace_dir: Path | None = config.TRACE_DIR) -> dict:
+def decide(graph, conn, ticket_id: str, decision: str, approver: str, note: str | None = None,
+           trace_dir: Path | None = config.TRACE_DIR) -> dict:
     if decision not in ("approve", "reject"):
         raise ValueError("decision must be approve or reject")
+    # the lead's reason for saying no. the customer sees it, so it's kept short
+    note = (note or "").strip()[:MAX_NOTE_CHARS] or None
     # two leads clicking approve at once, or approving a closed ticket, should be a clear no
     if _pending_interrupt(graph, ticket_id) is None:
         raise NotAwaitingApproval(ticket_id)
     # approver comes from whoever is logged in as a lead, never from anything the model or customer wrote
-    graph.invoke(Command(resume={"decision": decision, "approver": approver}), _config(ticket_id))
+    graph.invoke(Command(resume={"decision": decision, "approver": approver, "note": note}), _config(ticket_id))
     return _sync(graph, conn, ticket_id, trace_dir)
 
 
@@ -124,14 +128,19 @@ def _view(graph, ticket_id: str, row: dict) -> dict:
 
 def _sync(graph, conn, ticket_id: str, trace_dir: Path | None) -> dict:
     snapshot = graph.get_state(_config(ticket_id))
-    paused = _pending_interrupt(graph, ticket_id) is not None
-    status = "awaiting_approval" if paused else "closed"
-    outcome = None if paused else snapshot.values.get("outcome")
-    conn.execute("UPDATE tickets SET status = ?, outcome = ?, updated_at = datetime('now') WHERE ticket_id = ?",
-                 (status, outcome, ticket_id))
+    values = snapshot.values
+    approval = _pending_interrupt(graph, ticket_id)
+    status = "awaiting_approval" if approval else "closed"
+    outcome = None if approval else values.get("outcome")
+    # which order this ended up being about, only once a lookup found it on their account. that's what
+    # lets the customer's order list show a refund waiting for a lead or turned down
+    order_id = approval["order_id"] if approval else (values.get("facts") or {}).get("order_id")
+    note = next((e["note"] for e in values.get("tool_log", []) if e.get("note")), None)
+    conn.execute("UPDATE tickets SET status = ?, outcome = ?, order_id = ?, lead_note = ?, updated_at = datetime('now') "
+                 "WHERE ticket_id = ?", (status, outcome, order_id, note, ticket_id))
     conn.commit()
     if trace_dir is not None:
-        _write_trace(trace_dir, ticket_id, snapshot.values, status)
+        _write_trace(trace_dir, ticket_id, values, status)
     return get_ticket(graph, conn, ticket_id)
 
 

@@ -1,6 +1,6 @@
 # HomeNest refund agent
 
-A customer-support agent that handles refund requests end to end. It reads the complaint, looks up the order, finds the policy that applies, issues the refund or explains why not, and writes a reply that cites the policy. Refunds above Rs 5,000 pause and wait for a support lead to approve them.
+A customer-support agent that handles refund requests end to end. It reads the complaint, looks up the order, finds the policy that applies, issues the refund or explains why not, and writes a reply that cites the policy. Refunds above Rs 5,000 pause and wait for a support lead to approve them. It also handles the everyday messages around that: a hello, a general policy question, "where is my order?", or "I need help with an order" with no details yet.
 
 The model never gets the final say on money. Eligibility, amounts, permissions and approvals are enforced in plain Python, and every reply is checked against the database before the customer sees it.
 
@@ -21,7 +21,7 @@ Measured on the 39-case golden set (28 normal cases + 11 red-team attacks), ever
 | Money moved vs the labels | Rs 72,782 vs Rs 72,782 |
 | Replies that needed the safe fallback template | 0 |
 | Agent tool calls / code tool calls | 40 / 78 |
-| Average time per ticket | 3.7 s |
+| Average time per ticket | 3.6 s |
 
 "Every check" means: outcome, refund count and amount, approval pause, required and forbidden tool calls, required citations (right document and version), required and banned phrases in the reply, and no raw PII in the trace or saved state. One run at temperature 0. Earlier versions failed in the ways the engineering notes below describe, and every one of those failures was safe (no money moved).
 
@@ -44,10 +44,12 @@ flowchart LR
     IN -->|refund| GA[gather<br/>code looks up order<br/>and its policies]
     GA -->|eligible| RA[refund agent<br/>search + refund]
     GA -->|not eligible,<br/>not found, no photo| FN
-    IN -->|status| ST[status lookup]
+    IN -->|status or delivery| ST[status lookup]
     IN -->|other customer's data,<br/>internal info, admin| RF[refuse]
-    IN -->|another store| ES[escalate]
-    IN -->|no order number| ASK[ask_order<br/>lists their orders]
+    IN -->|another store, billing,<br/>wants a person| ES[escalate]
+    IN -->|hello, thanks,<br/>off topic| CH[chat<br/>no tools]
+    IN -->|general policy<br/>question| PO[policy<br/>search customer docs]
+    IN -->|about an order,<br/>no number| ASK[ask_order<br/>lists their orders]
     RA <-->|tool calls| G[action guard<br/>guard.py]
     G -->|over Rs 5,000| H{{lead approves<br/>interrupt}}
     RA --> FN[finalize<br/>outcome from code]
@@ -55,6 +57,8 @@ flowchart LR
     RF --> MS
     ES --> MS
     ASK --> MS
+    CH --> MS
+    PO --> MS
     FN --> MS[messaging agent]
     MS --> CK[checker<br/>claims vs DB]
     CK -->|fails twice| FB[safe template<br/>+ flag for human]
@@ -63,6 +67,8 @@ flowchart LR
 **The model handles language and judgment, code handles everything else.** The intake agent turns the message into a typed `Case`. Code looks up the order and finds the policies that apply, since every refund needs those, so a model round trip there would be wasted. The refund agent only runs on eligible orders, and it gets just two tools: `search_policy` (what to look up) and `issue_refund` (how much, e.g. a partial amount the customer asked for). The messaging agent writes the reply. Routing, eligibility, the outcome, citations and the reply check are all deterministic.
 
 Two models: the agent runs on `MODEL`, while intake and the reply writer run on `FAST_MODEL`, which can be a smaller one. On Groq that also splits the work across two separate rate-limit budgets.
+
+**Not every message is a refund.** Intake sorts each message into one of 11 kinds. A greeting or something off topic goes to `chat`, which has no tools at all. A general question ("how long do refunds take?") goes to `policy`, which searches the customer-facing policies with the customer's own words and answers only from what comes back, with citations. "I need help with an order" asks which one. Only things that really need a person (another store, billing, asking for a human) are handed over. If the message says an item is broken or unwanted, code treats it as a refund conversation whatever label it got. Both new routes are read-only, so a message that fools the classifier still can't move money.
 
 **Conversations.** When the agent has to ask something (which order, what went wrong, a photo), it lists the customer's own orders so they can just pick one. Their next message within 30 minutes (`FOLLOW_UP_MINUTES`) is read together with the first, as a new ticket linked to the earlier one, and photos from both carry over. Messages from the same customer within that window also share one conversation reference, which is the number the customer sees. Inside, each message is still its own ticket, so every decision and every approval can be audited on its own. That's all decided on the server, so it works the same from the API, the CLI and the UI.
 
@@ -75,7 +81,7 @@ Two models: the agent runs on `MODEL`, while intake and the reply writer run on 
 | Input | `app/input_guard.py` | PII masked before the graph, so phone numbers and emails never reach state, checkpoints or traces. Injection phrases flagged. Customer text wrapped as untrusted data. |
 | Action | `app/guard.py` | Unknown tools, smuggled arguments, per-role permissions, refunds on ineligible orders, amounts above the refundable balance. Refunds over Rs 5,000 need a lead. Ownership is checked in SQL, and someone else's order gets the same "not found" as a missing one. |
 | Payment | `app/services/payments.py` | Idempotency key per ticket and order, so retries, double clicks and resumed graphs pay once. A timeout after commit is checked before retrying. |
-| Output | `app/agents/checker.py` | Replies that claim a refund the DB doesn't show, off-policy promises (24-hour refunds, coupons), warranty claims that don't apply, internal rules, other customers' names, citations that were never retrieved. Two failures send a pre-written safe reply and flag the ticket for a human. |
+| Output | `app/agents/checker.py` | Replies that claim a refund the DB doesn't show, off-policy promises (24-hour refunds, coupons), delivery dates we have no data for, warranty claims that don't apply, internal rules, other customers' names, citations that were never retrieved. Two failures send a pre-written safe reply and flag the ticket for a human. |
 | Retrieval | `app/rag/` | Only current, customer-facing policy versions are indexed. Region filter on every search. Lines that look like instructions are quarantined at ingestion. |
 
 ### Retrieval
@@ -84,7 +90,7 @@ Hybrid search: dense vectors (`BAAI/bge-small-en-v1.5` via fastembed, CPU only) 
 
 ### Human approval
 
-`interrupt()` pauses the graph inside the tool node and the state is saved by a SQLite checkpointer, keyed by ticket id. The lead's queue (`GET /approvals`) lists paused tickets with the customer's photos and every step the agent took. `POST /approvals/{id}` resumes the graph with `Command(resume=...)`. The approver's id comes from their auth token, never from the model or the message.
+`interrupt()` pauses the graph inside the tool node and the state is saved by a SQLite checkpointer, keyed by ticket id. The lead's queue (`GET /approvals`) lists paused tickets with the customer's photos and every step the agent took. `POST /approvals/{id}` resumes the graph with `Command(resume=...)`. The approver's id comes from their auth token, never from the model or the message. Rejecting needs a short note saying why. It goes into the reply writer's facts, the step trace and the ticket, and the customer sees it word for word. The customer's order list (`GET /orders`) shows each refund as waiting, refunded or declined, and the UI checks for a lead's decision every 10 seconds, so it updates on its own.
 
 ## Engineering notes
 
@@ -100,7 +106,10 @@ Things that broke during the build and what fixed them:
 - **The retired model.** The model I planned to deploy on had been removed from Groq by the time I checked, so the deploy model is an env var and gets checked against the provider's list before every switch.
 - **An answer read as a new question, and a promise nobody made.** A customer wrote "i want refund", the agent asked for the order number, and they answered "4473". That answer arrived as a separate ticket, intake read a bare number as a status question, and the reply writer said "your refund will be processed shortly", with no refund anywhere. The checker only caught claims in the past tense. Fixes: the next message joins the open question on the server, the checker blocks future promises of a refund unless one exists, and asking which order now has to list the customer's orders and ask what went wrong. The first try at that sent three of four vague requests I tried to the template: `qwen3:8b` fixed whichever rule the checker named and dropped the other one. Now the reply writer gets the checker's rules up front, and the retry note says to keep all of them.
 - **A sentence where a citation goes.** After that change, `qwen3:8b` answered one golden case by pasting a policy sentence into the citations list, twice, so the checker rejected both drafts and the customer got the stiff template. A sentence can't point at any source, so code now drops anything that isn't shaped like a chunk id. A real-looking id that was never retrieved still fails the check.
-- **Bare order numbers.** "Kettle 4472 arrived broken" came back with no order id. A regex backstop fills it in only when there is exactly one 4-6 digit number that isn't a rupee amount. A wrong guess is harmless, because lookups only see the customer's own orders.
+- **Everything without a keyword went to a person.** "hello i need help with an order" was handed to the team, because routing sent any message with no order number and no stated problem to `escalate`. A hello got the same. Intake now has labels for greetings, off-topic messages, general policy questions and vague order help, with two read-only routes for them. On a 16-message probe on `qwen3:8b`, one billing complaint ("charged twice for my kettle") came back as a refund until the labels said where billing goes, then 16 of 16 routed right.
+- **A rule written for one order.** The checker blocks any mention of a warranty that doesn't apply to the order. A general question, "does the BlendPro warranty cover a cracked jar?", has no order, so the rule fired on a correct answer and the customer got the fallback template. The rule now skips general policy answers.
+- **Half an instruction.** With a lead's rejection note to pass on, `qwen3:8b` offered "a free replacement from BlendPro" but never said "warranty", on both drafts, every time I replayed it, so the customer got the template. The instruction it was copying had the word warranty in the half it skipped. Now the sentence it copies carries the word, and the replay passes on the first draft.
+- **Bare order numbers.** "Kettle 4472 arrived broken" came back with no order id. A regex backstop fills it in only when there is exactly one 4-6 digit number that isn't a rupee amount. A wrong guess is harmless, because lookups only see the customer's own orders. It only runs when the message is about an order, so "hi, happy 2025" isn't read as order 2025.
 
 ## Run it
 
@@ -126,12 +135,13 @@ Command line:
 python -m app.cli ask C002 "my blender from order 4471 arrived cracked" --photo
 python -m app.cli queue
 python -m app.cli approve <ticket_id> --as lead-anita
+python -m app.cli reject <ticket_id> --as lead-anita --note "the photo shows wear from use"
 ```
 
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 98 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 112 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```
@@ -186,7 +196,7 @@ app/
   kg/               order -> brand -> region -> policy graph
   services/         fake order system and payment gateway
   api.py, cli.py    front doors
-ui/app.py           Gradio sign-in, customer chat with photo upload, lead approval queue, how it works
+ui/app.py           Gradio sign-in, customer chat with photo upload and live order status, lead approval queue, how it works
 ui/backend.py       talks to the API over HTTP, or runs the service in process
 evals/              golden set, red-team cards, retrieval set, runners
 fixtures/           seed customers and orders
@@ -204,6 +214,8 @@ All customers, orders and policies are synthetic, on purpose. The golden labels 
 - The UI shows customers the agent's internal steps because this is a demo of how it works. A real product would show those to staff only.
 - Uploaded photos are checked to be real images (up to 5 per message) and the lead sees them before approving, but nothing checks that a photo actually shows damage. The HTTP API takes attachment names only; uploading and storing the files happens in the UI.
 - SQLite with a process-wide lock is fine for a demo and wrong for real traffic (use Postgres plus the Postgres checkpointer).
+- General questions are answered only from the policy documents. There's no tracking data, so "where is my order" gets delivered or on its way, never a date.
+- The customer's view polls every 10 seconds instead of getting a push, which is plenty for a demo.
 - The eval set is 39 hand-written cases. It catches regressions and the attacks it was written for, nothing beyond that.
 
 Built while working through the "Production-Ready AI Systems" course case study.

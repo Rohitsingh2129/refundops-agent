@@ -3,7 +3,7 @@
     python -m app.cli ask C002 "my blender from order 4471 arrived cracked" --photo
     python -m app.cli queue
     python -m app.cli approve T-1a2b3c4d5e --as lead-anita
-    python -m app.cli reject T-1a2b3c4d5e --as lead-anita
+    python -m app.cli reject T-1a2b3c4d5e --as lead-anita --note "the photo shows wear, not transit damage"
     python -m app.cli reset
 """
 import argparse
@@ -22,6 +22,8 @@ def show(view: dict) -> None:
     if view["reply"]:
         print(f"\nreply: {view['reply']}")
         print(f"cites: {', '.join(view['citations'])}")
+    if view.get("lead_note"):
+        print(f"lead's note: {view['lead_note']}")
 
 
 def main() -> int:
@@ -36,6 +38,7 @@ def main() -> int:
         p = sub.add_parser(name, help=f"{name} a paused refund")
         p.add_argument("ticket_id")
         p.add_argument("--as", dest="lead", required=True, help="the lead's id")
+        p.add_argument("--note", default=None, help="why, the customer sees it")
     sub.add_parser("reset", help="wipe and reseed the demo data")
     args = ap.parse_args()
 
@@ -50,7 +53,7 @@ def main() -> int:
         print(json.dumps([{"ticket_id": t["ticket_id"], **t["approval_request"]} for t in pending], indent=2))
     else:
         try:
-            show(tickets.decide(app.graph, app.conn, args.ticket_id, args.cmd, args.lead))
+            show(tickets.decide(app.graph, app.conn, args.ticket_id, args.cmd, args.lead, note=args.note))
         except tickets.NotAwaitingApproval:
             print(f"ticket {args.ticket_id} isn't waiting for approval")
             return 1

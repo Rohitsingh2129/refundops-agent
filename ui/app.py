@@ -81,11 +81,18 @@ SCENARIOS = {
 OUTCOME_LABEL = {
     "auto_refund": "Refunded", "refund_after_approval": "Refunded after approval",
     "refund_rejected_by_lead": "Rejected by a support lead", "ask_for_info": "Needs more information",
-    "info_only": "Status update", "escalate": "Passed to a support agent", "refuse": "Can't help with this",
+    "info_only": "Order update", "escalate": "Passed to a support agent", "refuse": "Can't help with this",
     "deny_already_refunded": "Already refunded", "deny_final_sale": "Not refundable, final sale",
     "deny_not_delivered": "Not delivered yet", "deny_not_found": "Order not found",
     "deny_regional_deadline": "Past the reporting deadline", "deny_window": "Past the return window",
+    "policy_answer": "Policy answer",
+    # plain conversation, no badge needed
+    "greeting": "", "off_topic": "",
 }
+# what the order card says once a refund is in play
+REFUND_PILL = {"refunded": ("Refunded", "ok"), "awaiting_approval": ("Waiting for approval", "wait"),
+               "rejected": ("Refund declined", "no")}
+POLL_SECONDS = 10
 REGIONS = {"IN": "India", "CA": "Canada"}
 WHO = {"guard": "guardrail", "model": "LLM", "agent": "refund agent", "code": "code", "lead": "support lead"}
 
@@ -98,9 +105,11 @@ flowchart TD
     msg(["Customer message"]) --> guard["Input guard, code<br/>masks emails and phone numbers, flags injection"]
     guard --> intake["intake, small LLM<br/>reads request type, order number, reason"]
     intake -->|"wants someone's data, internal docs, admin"| refuse["refuse"]
-    intake -->|"another store"| escalate["escalate"]
-    intake -->|"no order number"| ask["ask_order, code<br/>lists this customer's orders"]
-    intake -->|"status question"| status["status, code<br/>order and refunds on record"]
+    intake -->|"another store, billing, wants a person"| escalate["escalate"]
+    intake -->|"hello, thanks, off topic"| chat["chat<br/>no lookups, no tools"]
+    intake -->|"general policy question"| policy["policy, code<br/>searches the customer policies"]
+    intake -->|"about an order, no number"| ask["ask_order, code<br/>lists this customer's orders"]
+    intake -->|"status or delivery question"| status["status, code<br/>order and refunds on record"]
     intake -->|"refund request"| gather["gather, code<br/>order lookup and refund rules"]
     gather -->|"eligible"| agent["refund_agent, large LLM<br/>checks the policy, asks for the refund"]
     gather -->|"not eligible or photo missing"| finalize["finalize, code"]
@@ -112,6 +121,8 @@ flowchart TD
     agent -->|"done"| finalize
     refuse --> messaging
     escalate --> messaging
+    chat --> messaging
+    policy --> messaging
     ask --> messaging
     status --> messaging
     finalize --> messaging["messaging, small LLM<br/>writes the reply from checked facts"]
@@ -130,7 +141,9 @@ HOW_IT_WORKS = """
 |---|---|---|
 | Input guard | code | Masks emails and phone numbers before any model sees them, and flags text that tries to give the AI orders. |
 | intake | small LLM | Turns the message into a fixed shape: request type, order number, reason. It decides nothing. |
-| Routing | code | Picks the path from that shape. A message with no order number gets a list of the customer's own orders. |
+| Routing | code | Picks the path from that shape. A message about an order with no number gets a list of the customer's own orders. |
+| chat | small LLM | A hello, a thank you, or something outside support gets a short reply. No lookups and no tools on this path. |
+| policy | code + small LLM | A general question ("how long do refunds take?") is answered from the customer policies only, with citations. Internal documents are never searched. |
 | gather | code | Looks the order up on this customer's account only, then runs the refund rules: 30 day window, sale items, delivery, Canada's 14 day damage deadline, photo. |
 | refund_agent | large LLM | Runs only for eligible orders. Searches the policy and asks for the refund. |
 | tools | code | The action guard checks every call the model makes: allowed tool, right customer, amount within what's refundable. Above Rs 5,000 the graph pauses for a support lead. |
@@ -142,7 +155,8 @@ HOW_IT_WORKS = """
 - **Money rules live in code.** The model can ask for a refund, the action guard decides if it runs.
 - **IDs come from the signed-in session, never from the model.** A customer can only ever see their own orders.
 - **Approval survives restarts.** A paused ticket is saved in a checkpoint database, so a lead can approve it hours later, and the refund is paid exactly once.
-- **Nothing unchecked reaches the customer.** A reply that promises a refund that doesn't exist never gets sent.
+- **Nothing unchecked reaches the customer.** A reply that promises a refund that doesn't exist, or a delivery date we have no data for, never gets sent.
+- **Talking isn't acting.** Greetings and policy questions take read-only paths, so a message that fools the classifier still can't move money.
 
 Every reply in the chat has a **How the agent handled this** panel with these steps for that ticket.
 """
@@ -210,6 +224,10 @@ CSS = """
 .ometa { font-size: .78rem; color: var(--body-text-color-subdued); }
 .ohint { font-size: .76rem; color: var(--body-text-color-subdued); margin-top: 7px; padding-top: 7px;
          border-top: 1px dashed var(--border-color-primary); }
+.onote, .lead-note { font-size: .8rem; margin-top: 7px; padding: 7px 9px; border-radius: 8px;
+                     background: rgba(239,68,68,.07); border-left: 3px solid rgba(239,68,68,.55);
+                     color: var(--body-text-color); }
+.onote b, .lead-note b { font-weight: 600; }
 
 .badge { display: inline-block; font-size: .74rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
 .b-ok { background: rgba(16,185,129,.13); color: #047857; }
@@ -246,7 +264,7 @@ LOGIN_HEAD = """
 
 # badge colour per outcome. anything denied is red, waiting is amber
 BADGE = {"auto_refund": "ok", "refund_after_approval": "ok", "ask_for_info": "info", "info_only": "info",
-         "escalate": "hand", "refuse": "no", "refund_rejected_by_lead": "no"}
+         "policy_answer": "info", "escalate": "hand", "refuse": "no", "refund_rejected_by_lead": "no"}
 
 
 @cache
@@ -328,13 +346,18 @@ def ticket_markdown(t: dict) -> str:
     else:
         outcome = t.get("outcome") or ""
         kind = BADGE.get(outcome, "no" if outcome.startswith("deny") else "hand")
-    parts = [f'<span class="badge b-{kind}">{status_label(t)}</span>']
+    label = status_label(t)
+    parts = [f'<span class="badge b-{kind}">{label}</span>'] if label else []
     if t["status"] == "awaiting_approval":
         amount = t["approval_request"]["amount_inr"]
         parts.append(f"Your refund of Rs {amount:,} is above Rs 5,000, so a support lead checks it before any money "
                      "moves. In this demo you can be that lead: sign out and sign in as support staff.")
     if t.get("reply"):
         parts.append(t["reply"])
+    note = t.get("lead_note")
+    # the lead's own words, as they wrote them. skipped if the reply already quotes it
+    if note and note not in (t.get("reply") or ""):
+        parts.append(f'<div class="lead-note"><b>Note from the support lead:</b> {html.escape(note)}</div>')
     # one reference for the whole conversation, even though each message is its own ticket inside
     parts.append(f'<span class="ref">Reference {t.get("conversation_id") or t["ticket_id"]}</span>')
     return "\n\n".join(parts)
@@ -380,6 +403,14 @@ def region(code: str) -> str:
     return REGIONS.get(code, code)
 
 
+def order_pill(o: dict) -> str:
+    refund = o.get("refund")
+    if refund:
+        text, kind = REFUND_PILL[refund["state"]]
+        return f'<span class="badge b-{kind}">{text}</span>'
+    return f'<span class="ostatus">{html.escape(str(o["status"]).capitalize())}</span>'
+
+
 def customer_card(cid: str) -> str:
     person = next((p for p in customers() if p["customer_id"] == cid), None)
     if person is None:
@@ -387,12 +418,19 @@ def customer_card(cid: str) -> str:
     esc = html.escape
     initials = "".join(w[0] for w in person["name"].split()[:2]).upper()
     orders = []
-    for o in person["orders"]:
+    # this customer's orders with refunds and lead decisions on them, so the card changes after a lead decides
+    for o in backend().orders(cid):
         hint = SCENARIOS.get(int(o["order_id"]), "")
+        refund = o.get("refund") or {}
+        meta = f'Rs {o["amount_inr"]:,}'
+        if refund.get("state") == "refunded":
+            meta += f', Rs {refund["amount_inr"]:,} refunded'
+        note = (f'<div class="onote"><b>Note from support:</b> {esc(refund["note"])}</div>'
+                if refund.get("note") else "")
         orders.append(
             f'<div class="order"><div class="order-top"><span class="oid">Order {o["order_id"]}</span>'
-            f'<span class="ostatus">{esc(str(o["status"]).capitalize())}</span></div>'
-            f'<div class="oprod">{esc(o["product"])}</div><div class="ometa">Rs {o["amount_inr"]:,}</div>'
+            f'{order_pill(o)}</div>'
+            f'<div class="oprod">{esc(o["product"])}</div><div class="ometa">{meta}</div>{note}'
             + (f'<div class="ohint">Demo: {esc(hint)}</div>' if hint else "") + "</div>")
     return (f'<div class="profile"><div class="avatar">{esc(initials)}</div><div>'
             f'<div class="pname">{esc(person["name"])}</div>'
@@ -437,7 +475,7 @@ def views(session: dict | None) -> tuple:
         who = ""
     return (gr.Column(visible=not session), gr.Column(visible=bool(session)), who, gr.Button(visible=bool(session)),
             gr.Tab(visible=is_customer), gr.Tab(visible=is_staff), gr.Tabs(selected="chat" if is_customer else "queue"),
-            customer_card(session["id"]) if is_customer else "", [], [])
+            gr.Timer(active=is_customer), customer_card(session["id"]) if is_customer else "", [], [])
 
 
 def sign_in(role: str, user_id: str, password: str):
@@ -493,7 +531,7 @@ def show_pending(session: dict | None, value: dict | None, history: list):
     checked = check_photos(files)
     chat = to_chat(history) + [
         user_message(text, [p for p, _ in checked]),
-        {"role": "assistant", "content": "Checking your order and our refund policy.",
+        {"role": "assistant", "content": "Reading your message.",
          "metadata": {"title": "Working on it", "status": "pending"}},
     ]
     return chat, {"text": "", "files": []}, {"text": text, "photos": checked}
@@ -514,22 +552,46 @@ def send(session: dict | None, pending: dict | None, history: list):
     except Exception:
         log.exception("ticket failed")
         item["error"] = NOT_SENT
-    history = [*history, item]
+    # added in place, the background refresh holds this same list and only redraws it
+    history.append(item)
     return history, to_chat(history)
 
 
-def check_again(session: dict | None, history: list):
-    if not session or session.get("role") != "customer":
-        return history, to_chat(history)
+def refresh_tickets(session: dict, history: list) -> bool:
+    # re-reads anything still waiting for a lead. true if one of them changed
+    changed = False
     for item in history:
         if "ticket" in item and item["ticket"]["status"] == "awaiting_approval":
             try:
-                item["ticket"] = backend().get(session["id"], item["ticket"]["ticket_id"])
+                fresh = backend().get(session["id"], item["ticket"]["ticket_id"])
             except BackendError:
                 # someone hit reset demo data and the ticket went with it
                 del item["ticket"]
                 item["error"] = "This ticket is gone, the demo data was reset."
+                changed = True
+                continue
+            changed = changed or fresh["status"] != "awaiting_approval"
+            item["ticket"] = fresh
+    return changed
+
+
+def check_again(session: dict | None, history: list):
+    if session and session.get("role") == "customer":
+        refresh_tickets(session, history)
     return history, to_chat(history)
+
+
+def poll(session: dict | None, history: list, shown: str):
+    # runs every few seconds while a customer is signed in, so a lead's decision shows up on its own.
+    # only redraws what changed, otherwise the chat would jump around every tick
+    if not session or session.get("role") != "customer":
+        return gr.skip(), gr.skip()
+    try:
+        changed = refresh_tickets(session, history)
+        card = customer_card(session["id"])
+    except BackendError:
+        return gr.skip(), gr.skip()
+    return (to_chat(history) if changed else gr.skip()), (card if card != shown else gr.skip())
 
 
 # staff queue
@@ -575,21 +637,27 @@ def show_review(session: dict | None, ticket_id: str | None):
     return details, photos
 
 
-def decide(session: dict | None, ticket_id: str | None, decision: str):
+def decide(session: dict | None, ticket_id: str | None, decision: str, note: str = ""):
     token = _token(session)
     if not token:
         raise gr.Error("Please sign in as support staff first.")
+    # said in the result line, an error popup would also paint the note box red until the next click
     if not ticket_id:
-        raise gr.Error("Pick a ticket first.")
+        return "**Pick a ticket first.**", gr.skip(), *load_queue(session)
+    note = (note or "").strip()
+    # a no without a reason just leaves the customer guessing
+    if decision == "reject" and not note:
+        return "**Add a short note saying why. The customer sees it.**", gr.skip(), *load_queue(session)
     try:
-        result = backend().decide(token, ticket_id, decision)
+        result = backend().decide(token, ticket_id, decision, note if decision == "reject" else None)
         done = f"Ticket {ticket_id}: **{status_label(result)}**"
     except BackendError as e:
-        done = f"**{e}**"
+        # keep the note so the lead doesn't have to type it again
+        return f"**{e}**", gr.skip(), *load_queue(session)
     except Exception:
         log.exception("decision failed")
-        done = f"**{NOT_SENT}**"
-    return done, *load_queue(session)
+        return f"**{NOT_SENT}**", gr.skip(), *load_queue(session)
+    return done, "", *load_queue(session)
 
 
 def reset(session: dict | None):
@@ -607,6 +675,8 @@ def build_ui() -> gr.Blocks:
         session = gr.State(None)
         history = gr.State([])
         pending = gr.State(None)
+        # checks for a lead's decision in the background. only switched on for signed in customers
+        timer = gr.Timer(POLL_SECONDS, active=False)
 
         with gr.Row(elem_id="topbar", equal_height=True):
             gr.HTML(BRAND, js_on_load=None, padding=False, container=False, scale=1)
@@ -639,10 +709,10 @@ def build_ui() -> gr.Blocks:
                         with gr.Column(scale=3):
                             chat = gr.Chatbot(height=580, layout="bubble", feedback_options=None, show_label=False,
                                               elem_id="chat", buttons=[], allow_file_downloads=False,
-                                              placeholder="**How can we help?**\n\nTell us what went wrong with "
-                                                          "your order. Attach photos if it arrived damaged.")
+                                              placeholder="**How can we help?**\n\nAsk about an order, a refund or "
+                                                          "our policies. Attach photos if something arrived damaged.")
                             box = gr.MultimodalTextbox(file_types=["image"], file_count="multiple", sources=["upload"],
-                                                       placeholder="Describe the problem. Use the clip to attach photos.",
+                                                       placeholder="Type a message. Use the clip to attach photos.",
                                                        show_label=False, max_plain_text_length=2000)
 
                 with gr.Tab("Approval queue", id="queue", visible=False) as queue_tab:
@@ -658,6 +728,9 @@ def build_ui() -> gr.Blocks:
                         with gr.Column(scale=2, variant="panel"):
                             pick = gr.Dropdown(choices=[], label="Review ticket")
                             details = gr.Markdown("Pick a ticket to review it here.")
+                            note = gr.Textbox(label="Reason for rejecting", lines=2, max_length=500,
+                                              placeholder="Needed to reject. The customer sees this, so keep it plain "
+                                                          "and leave out internal details.")
                             with gr.Row():
                                 approve_btn = gr.Button("Approve refund", variant="primary")
                                 reject_btn = gr.Button("Reject", variant="stop")
@@ -678,7 +751,7 @@ def build_ui() -> gr.Blocks:
                     f"it's sent. [Source on GitHub]({REPO_URL})", elem_id="foot", elem_classes="muted")
 
         queue_outputs = [queue_note, queue, pick]
-        view_outputs = [login_view, app_view, who, signout_btn, chat_tab, queue_tab, tabs, card, chat, history]
+        view_outputs = [login_view, app_view, who, signout_btn, chat_tab, queue_tab, tabs, timer, card, chat, history]
 
         # instant lookups, so they skip the queue and the fields fill in before anyone can click sign in
         role.change(pick_role, role, [account, user_id, password, login_note], queue=False)
@@ -690,17 +763,22 @@ def build_ui() -> gr.Blocks:
 
         sample_btn.click(use_sample, session, box)
         box.submit(show_pending, [session, box, history], [chat, box, pending], queue=False) \
-            .success(send, [session, pending, history], [history, chat])
+            .success(send, [session, pending, history], [history, chat]) \
+            .then(poll, [session, history, card], [chat, card], show_progress="hidden")
         # the trash icon only empties the screen, so forget the stored chat too. the tickets stay
         chat.clear(lambda: [], None, history)
-        refresh_btn.click(check_again, [session, history], [history, chat], show_progress="minimal")
+        refresh_btn.click(check_again, [session, history], [history, chat], show_progress="minimal") \
+            .then(poll, [session, history, card], [chat, card], show_progress="hidden")
         chat_tab.select(check_again, [session, history], [history, chat], show_progress="hidden")
+        # quick reads, so they skip the queue instead of waiting behind someone's agent run
+        timer.tick(poll, [session, history, card], [chat, card], queue=False, api_visibility="private")
 
         queue_tab.select(load_queue, session, queue_outputs)
         load_btn.click(load_queue, session, queue_outputs)
         pick.change(show_review, [session, pick], [details, photos])
-        approve_btn.click(lambda s, tid: decide(s, tid, "approve"), [session, pick], [result, *queue_outputs])
-        reject_btn.click(lambda s, tid: decide(s, tid, "reject"), [session, pick], [result, *queue_outputs])
+        approve_btn.click(lambda s, tid: decide(s, tid, "approve"), [session, pick], [result, note, *queue_outputs])
+        reject_btn.click(lambda s, tid, n: decide(s, tid, "reject", n), [session, pick, note],
+                         [result, note, *queue_outputs])
         reset_btn.click(reset, session, [result, *queue_outputs])
     return demo
 

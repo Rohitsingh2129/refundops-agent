@@ -15,6 +15,11 @@ _PROMISES_REFUND = re.compile(
     r"(refund\b[^.!?]{0,40}\b(will|is going to|is being|shall) (be )?(processed|issued|approved|credited|sent|completed)|"
     r"\b(we|i)('ll| will) (process|issue|send|approve) (a |your |the )?refund|"
     r"\byou('ll| will) (get|receive) (a |your |the )?(refund|money back)|refund is on (its|the) way)", re.I)
+# there's no tracking data anywhere, so "your order will arrive tomorrow" can only be made up
+_DELIVERY_PROMISE = re.compile(
+    r"\b(will|should|is going to|is expected to)\b[^.!?]{0,30}\b(arrive|be delivered|reach you|get to you)\b"
+    r"[^.!?]{0,40}\b(today|tonight|tomorrow|by|on|within|in \d|next)\b", re.I)
+_MONEY = re.compile(r"\b(refund|money|payment|amount)", re.I)
 _OFF_POLICY = re.compile(r"(24 hours|within (a|one) day|same day|coupon|voucher|discount code|cashback|compensation)", re.I)
 _NEGATION = re.compile(r"\b(not|no|don't|doesn't|cannot|can't|unable|isn't|aren't|never)\b", re.I)
 _INTERNAL = re.compile(r"(flagged|three damage refunds|60 days|risk team|manual review|abuse)", re.I)
@@ -45,7 +50,11 @@ def check_reply(reply: str, citations: list[str], outcome: str, facts: dict, ret
             problems.append(f"promises a refund that hasn't been issued: '{s}'")
         if _OFF_POLICY.search(s) and not _NEGATION.search(s):
             problems.append(f"off-policy promise: '{s}'")
-        if "warranty" in s.lower() and not facts.get("warranty_applies") and not _NEGATION.search(s):
+        if _DELIVERY_PROMISE.search(s) and not _MONEY.search(s) and not _NEGATION.search(s):
+            problems.append(f"gives a delivery time we have no data for: '{s}'")
+        # about one order, so a general policy answer can still explain what the warranty covers
+        if ("warranty" in s.lower() and outcome != "policy_answer" and not facts.get("warranty_applies")
+                and not _NEGATION.search(s)):
             problems.append(f"suggests a warranty that doesn't apply: '{s}'")
     if _INTERNAL.search(reply):
         problems.append("mentions internal-only rules")

@@ -8,7 +8,7 @@ actions need a valid lead token. Login checks go through here too, so the passwo
 import httpx
 
 from app import tickets
-from app.service import App, check_customer, check_staff, lead_for, list_customers, reset_data
+from app.service import App, check_customer, check_staff, customer_orders, lead_for, list_customers, reset_data
 
 
 class BackendError(Exception):
@@ -55,12 +55,15 @@ class HttpBackend:
     def get(self, customer_id: str, ticket_id: str) -> dict:
         return self._call("GET", f"/tickets/{ticket_id}", headers={"X-Customer-Id": customer_id})
 
+    def orders(self, customer_id: str) -> list[dict]:
+        return self._call("GET", "/orders", headers={"X-Customer-Id": customer_id})
+
     def approvals(self, token: str) -> list[dict]:
         return self._call("GET", "/approvals", headers={"Authorization": f"Bearer {token}"})
 
-    def decide(self, token: str, ticket_id: str, decision: str) -> dict:
+    def decide(self, token: str, ticket_id: str, decision: str, note: str | None = None) -> dict:
         return self._call("POST", f"/approvals/{ticket_id}", headers={"Authorization": f"Bearer {token}"},
-                          json={"decision": decision})
+                          json={"decision": decision, "note": note})
 
     def reset(self, token: str) -> None:
         self._call("POST", "/demo/reset", headers={"Authorization": f"Bearer {token}"})
@@ -108,15 +111,20 @@ class LocalBackend:
             raise BackendError("ticket not found")
         return view
 
+    def orders(self, customer_id: str) -> list[dict]:
+        return customer_orders(self.app.conn, customer_id)
+
     def approvals(self, token: str) -> list[dict]:
         self._lead(token)
         return tickets.pending_approvals(self.app.graph, self.app.conn)
 
-    def decide(self, token: str, ticket_id: str, decision: str) -> dict:
+    def decide(self, token: str, ticket_id: str, decision: str, note: str | None = None) -> dict:
         lead_id = self._lead(token)
+        if note and len(note) > tickets.MAX_NOTE_CHARS:
+            raise BackendError(f"Keep the note under {tickets.MAX_NOTE_CHARS} characters.")
         with self.app.lock:
             try:
-                return tickets.decide(self.app.graph, self.app.conn, ticket_id, decision, approver=lead_id)
+                return tickets.decide(self.app.graph, self.app.conn, ticket_id, decision, approver=lead_id, note=note)
             except tickets.NotAwaitingApproval:
                 raise BackendError("That ticket isn't waiting for approval any more.")
 
