@@ -1,0 +1,132 @@
+"""Turns a ticket's saved graph state into the steps the agent took, in plain words.
+
+Every step says who did it: the input guard, a model, the refund agent, our own code, or a support lead,
+plus which model when one was involved. It's the same log the evals read, just written for people
+(course: observability, every action is recorded).
+"""
+from app import config
+
+ROUTES = {
+    "refuse": "Asks for data or access the assistant must never give, so it's refused without any lookups.",
+    "escalate": "Out of scope for the agent, so it's handed to a person.",
+    "ask_order": "No order number yet, so code lists this customer's own orders to ask which one.",
+    "status": "A status question, so code looks up the order and any refunds on it. The refund agent isn't needed.",
+    "gather": "A refund request, so code looks up the order and the policies that apply before anyone decides.",
+}
+
+DECISIONS = {
+    "eligible": "eligible", "need_photo": "needs a photo first", "need_reason": "needs to know what went wrong",
+    "deny_window": "outside the 30 day window", "deny_final_sale": "final sale", "deny_not_delivered": "not delivered yet",
+    "deny_already_refunded": "already refunded", "deny_regional_deadline": "past the Canada 14 day deadline",
+}
+
+
+def _route(values: dict) -> str | None:
+    tools = [e["tool"] for e in values.get("tool_log", [])]
+    outcome = values.get("outcome")
+    if outcome in ("refuse", "escalate") and not tools:
+        return outcome
+    if "list_orders" in tools:
+        return "ask_order"
+    if "check_refund_status" in tools:
+        return "status"
+    if "lookup_order" in tools:
+        return "gather"
+    return None
+
+
+def _model(name: str) -> str:
+    return name.split(":", 1)[-1]
+
+
+def _tool_step(e: dict) -> dict:
+    step = _tool_words(e)
+    if step["who"] == "agent":
+        step["model"] = _model(config.MODEL)
+    return step
+
+
+def _tool_words(e: dict) -> dict:
+    who = "agent" if e["by"] == "agent" else "code"
+    tool, args, res = e["tool"], e.get("args", {}), e.get("result")
+    if not e["ok"]:
+        if e.get("error") == "denied":
+            return {"who": "guard", "what": f"Blocked {tool}", "detail": e.get("message") or "Not allowed."}
+        if e.get("error") == "rejected_by_lead":
+            return {"who": "lead", "what": "Refund rejected", "detail": f"{e.get('approved_by') or 'A support lead'} said no. No money moved."}
+        if e.get("error") == "order_not_found":
+            return {"who": who, "what": f"Looked up order {args.get('order_id')}", "detail": "Not on this customer's account."}
+        return {"who": who, "what": f"{tool} failed", "detail": e.get("message") or e.get("error") or ""}
+
+    if tool == "lookup_order":
+        check = res["refund_check"]
+        days = res["days_since_delivery"]
+        delivered = f"delivered {days} days ago" if days is not None else res["status"]
+        sale = ", bought on sale" if res["bought_on_sale"] else ""
+        return {"who": who, "what": f"Looked up order {res['order_id']}",
+                "detail": f"{res['product']}, Rs {res['amount_inr']:,}, {delivered}{sale}. Policy check in code: "
+                          f"{DECISIONS.get(check['decision'], check['decision'])}. {check['explanation']}"}
+    if tool == "get_related_policies":
+        docs = ", ".join(d["doc_id"] for d in res) or "none"
+        return {"who": who, "what": "Found the policies that apply", "detail": f"From the knowledge graph: {docs}"}
+    if tool == "search_policy":
+        hits = ", ".join(c["chunk_id"] for c in res) or "nothing"
+        return {"who": who, "what": "Searched the policies", "detail": f"\"{args.get('query')}\" found {hits}"}
+    if tool == "issue_refund":
+        approver = e.get("approved_by")
+        how = f"after {approver} approved it" if approver else "within the automatic limit"
+        return {"who": who, "what": f"Refunded Rs {res['amount_inr']:,}", "detail": f"Paid {how}, exactly once (idempotency key on the ticket)."}
+    if tool == "check_refund_status":
+        n = len(res["refunds"])
+        return {"who": who, "what": "Checked refunds on the order", "detail": f"{n} refund(s) on record." if n else "No refund on record."}
+    if tool == "list_orders":
+        orders = ", ".join(f"{o['order_id']} {o['product']}" for o in res)
+        return {"who": who, "what": "Listed the customer's orders", "detail": orders or "No orders."}
+    return {"who": who, "what": tool, "detail": ""}
+
+
+def explain(values: dict, approval: dict | None = None) -> list[dict]:
+    """The steps for one ticket, in order. approval is the pending interrupt, if the ticket is paused."""
+    if not values.get("case"):
+        return []
+    steps = []
+    notes = []
+    if values.get("pii_masked"):
+        notes.append(f"masked {len(values['pii_masked'])} piece(s) of personal data before any model saw it")
+    if values.get("flags"):
+        notes.append("flagged: " + ", ".join(values["flags"]))
+    steps.append({"who": "guard", "what": "Checked the message", "detail": "; ".join(notes).capitalize() + "." if notes
+                  else "No personal data to mask, no injection patterns."})
+
+    case = values["case"]
+    bits = [case["request_type"].replace("_", " ")]
+    if case.get("order_id"):
+        bits.append(f"order {case['order_id']}")
+    if case.get("reason") and case["reason"] != "unknown":
+        bits.append(case["reason"].replace("_", " "))
+    bits.append(f"{len(values.get('attachments') or [])} photo(s)")
+    steps.append({"who": "model", "model": _model(config.FAST_MODEL), "what": "Read the request",
+                  "detail": ", ".join(bits).capitalize() + "."})
+
+    route = _route(values)
+    if route:
+        steps.append({"who": "code", "what": "Picked the route", "detail": ROUTES[route]})
+    steps.extend(_tool_step(e) for e in values.get("tool_log", []))
+
+    if approval:
+        steps.append({"who": "lead", "what": "Paused for approval",
+                      "detail": f"Rs {approval['amount_inr']:,} is above Rs 5,000. The graph is saved and waits "
+                                "until a support lead approves or rejects it. No money has moved."})
+        return steps
+
+    if values.get("reply"):
+        check = values.get("check") or {}
+        if values.get("reply_source") == "template":
+            detail = (f"The checker rejected {values.get('reply_attempts', 2)} drafts, so a safe pre-written reply "
+                      "was sent and the ticket flagged for a person.")
+        elif values.get("reply_attempts", 1) > 1:
+            detail = "First draft failed the checker, the second passed: every claim matches the database and policy."
+        else:
+            detail = "The checker passed it: every claim matches the database and policy." if check.get("ok", True) else ""
+        steps.append({"who": "model", "model": _model(config.FAST_MODEL), "what": "Wrote the reply", "detail": detail})
+    return steps

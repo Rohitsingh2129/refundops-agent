@@ -51,12 +51,31 @@ def open_app(reset: bool = False) -> App:
     return App(conn=conn, saver=saver, graph=build_graph(deps, saver))
 
 
+def _same(a: str, b: str) -> bool:
+    # compare_digest so a wrong guess takes as long as a right one. bytes, because on str it
+    # throws on anything that isn't ascii, and a login box lets people type anything
+    return secrets.compare_digest(a.encode(), b.encode())
+
+
 def lead_for(token: str) -> str | None:
-    # which lead a token belongs to. compare_digest so a wrong token takes the same time as a right one
+    # which lead a token belongs to
     for known, lead_id in config.LEAD_TOKENS.items():
-        if token and secrets.compare_digest(token, known):
+        if token and _same(token, known):
             return lead_id
     return None
+
+
+def check_staff(staff_id: str, password: str) -> str | None:
+    # staff sign in with their lead id and their token as the password, both have to match
+    lead_id = lead_for(password)
+    return lead_id if lead_id is not None and lead_id == staff_id.strip() else None
+
+
+def check_customer(conn: sqlite3.Connection, customer_id: str, password: str) -> dict | None:
+    # demo accounts share one password. a real app would sit behind a proper login provider
+    if not password or not _same(password, config.CUSTOMER_PASSWORD):
+        return None
+    return next((c for c in list_customers(conn) if c["customer_id"] == customer_id.strip().upper()), None)
 
 
 def list_customers(conn: sqlite3.Connection) -> list[dict]:

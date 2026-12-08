@@ -20,6 +20,10 @@ services:
   ui:
     build: .
     command: ["python", "ui/app.py"]
+    # same demo settings as the api, so the sign-in page fills in passwords the api accepts
+    env_file:
+      - path: .env
+        required: false
     environment:
       API_URL: http://api:8000
       GRADIO_SERVER_NAME: 0.0.0.0

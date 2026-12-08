@@ -53,3 +53,11 @@ def get_order(conn: sqlite3.Connection, customer_id: str, order_id: int, today: 
         delivered_on=delivered_on, days_since_delivery=days, is_sale_item=bool(row["is_sale_item"]),
         promo_code=row["promo_code"], refunded_inr=row["refunded_inr"],
     )
+
+
+def list_orders(conn: sqlite3.Connection, customer_id: str) -> list[dict]:
+    # short summary of the session customer's own orders, so the agent can ask "which one?"
+    rows = conn.execute("""SELECT o.order_id, p.name AS product, o.status, o.amount_inr FROM orders o
+                           JOIN products p ON p.product_id = o.product_id
+                           WHERE o.customer_id = ? ORDER BY o.order_id""", (customer_id,)).fetchall()
+    return [dict(r) for r in rows]

@@ -1,14 +1,14 @@
-"""The six things the UI needs from the ticket service, two ways to get them.
+"""What the UI needs from the ticket service, two ways to get them.
 
 HttpBackend talks to the FastAPI app (docker compose, any host that runs both).
 LocalBackend runs the same ticket service inside the ui process, for hosts that only run the ui,
 like a hugging face space. Both enforce the same rules: customers only see their own tickets, and lead
-actions need a valid lead token.
+actions need a valid lead token. Login checks go through here too, so the password rules live in one place.
 """
 import httpx
 
 from app import tickets
-from app.service import App, lead_for, list_customers, reset_data
+from app.service import App, check_customer, check_staff, lead_for, list_customers, reset_data
 
 
 class BackendError(Exception):
@@ -19,23 +19,34 @@ class Unauthorized(BackendError):
     pass
 
 
+WRONG_LOGIN = "That ID and password don't match."
+
+
 class HttpBackend:
     def __init__(self, url: str):
         self.url = url.rstrip("/")
 
-    def _call(self, method: str, path: str, **kw):
+    def _call(self, method: str, path: str, denied: str = "That token isn't valid.", **kw):
         try:
             r = httpx.request(method, f"{self.url}{path}", timeout=180, **kw)
         except httpx.ConnectError:
             raise BackendError(f"Can't reach the API at {self.url}. Start it with: uvicorn app.api:api")
         if r.status_code == 401:
-            raise Unauthorized("That token isn't valid.")
+            raise Unauthorized(denied)
         if r.status_code != 200:
             raise BackendError(f"{r.status_code}: {r.text}")
         return r.json()
 
     def customers(self) -> list[dict]:
         return self._call("GET", "/customers")
+
+    def customer_login(self, customer_id: str, password: str) -> dict:
+        return self._call("POST", "/login/customer", denied=WRONG_LOGIN,
+                          json={"user_id": customer_id, "password": password})
+
+    def staff_login(self, staff_id: str, password: str) -> str:
+        return self._call("POST", "/login/staff", denied=WRONG_LOGIN,
+                          json={"user_id": staff_id, "password": password})["lead_id"]
 
     def create(self, customer_id: str, message: str, attachments: list[str]) -> dict:
         return self._call("POST", "/tickets", headers={"X-Customer-Id": customer_id},
@@ -67,6 +78,18 @@ class LocalBackend:
 
     def customers(self) -> list[dict]:
         return list_customers(self.app.conn)
+
+    def customer_login(self, customer_id: str, password: str) -> dict:
+        person = check_customer(self.app.conn, customer_id, password)
+        if person is None:
+            raise Unauthorized(WRONG_LOGIN)
+        return person
+
+    def staff_login(self, staff_id: str, password: str) -> str:
+        lead_id = check_staff(staff_id, password)
+        if lead_id is None:
+            raise Unauthorized(WRONG_LOGIN)
+        return lead_id
 
     def create(self, customer_id: str, message: str, attachments: list[str]) -> dict:
         # same limits the api puts on the request body

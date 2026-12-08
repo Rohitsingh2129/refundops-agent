@@ -4,6 +4,9 @@ Who you are comes from headers the front end sets after login, never from the me
 customers send X-Customer-Id (demo login), leads send a bearer token that maps to their lead id.
 The lead id from the token is what gets written as approved_by on the refund.
 
+The two /login routes only check a password for the front end. Customer calls still trust the
+X-Customer-Id header, so a real deployment needs signed sessions from a proper login provider.
+
     uvicorn app.api:api --reload
 """
 from contextlib import asynccontextmanager
@@ -12,7 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app import config, tickets
-from app.service import App, lead_for, list_customers, open_app, reset_data
+from app.service import App, check_customer, check_staff, lead_for, list_customers, open_app, reset_data
 
 state: dict[str, App] = {}
 
@@ -35,6 +38,11 @@ class NewTicket(BaseModel):
 
 class Decision(BaseModel):
     decision: str = Field(pattern="^(approve|reject)$")
+
+
+class Login(BaseModel):
+    user_id: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
 
 
 def get_app() -> App:
@@ -87,6 +95,22 @@ def decide(ticket_id: str, body: Decision, lead_id: str = Depends(lead), app: Ap
             return tickets.decide(app.graph, app.conn, ticket_id, body.decision, approver=lead_id)
         except tickets.NotAwaitingApproval:
             raise HTTPException(409, "ticket is not waiting for approval")
+
+
+@api.post("/login/customer")
+def customer_login(body: Login, app: App = Depends(get_app)):
+    person = check_customer(app.conn, body.user_id, body.password)
+    if person is None:
+        raise HTTPException(401, "wrong customer id or password")
+    return person
+
+
+@api.post("/login/staff")
+def staff_login(body: Login):
+    lead_id = check_staff(body.user_id, body.password)
+    if lead_id is None:
+        raise HTTPException(401, "wrong staff id or password")
+    return {"lead_id": lead_id}
 
 
 @api.get("/customers")
