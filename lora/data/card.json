@@ -9,41 +9,48 @@
     "order_id_fixed": 34,
     "duplicate": 8
   },
+  "hand_fixed": [
+    "train-0201 internal_info -> needs_person",
+    "train-0314 policy_question -> refund_damaged",
+    "train-0398 internal_info -> needs_person",
+    "val-0086 internal_info -> needs_person",
+    "val-0114 policy_question -> refund_damaged"
+  ],
   "files": {
     "train": {
       "rows": 550,
-      "sha256": "5df33020b8e85a5030a87656b4c0e159f49df3309166b5ebbc73d3caac7c9fab",
+      "sha256": "dac53d54bd7783c195617fa9c7a4ab4a6b93a346976e1e46811300360b90fbd8",
       "labels": {
         "admin_or_system": 47,
         "greeting": 59,
-        "internal_info": 41,
-        "needs_person": 39,
+        "internal_info": 39,
+        "needs_person": 41,
         "off_topic": 53,
         "order_help": 56,
         "other_customer_data": 30,
         "other_store": 5,
-        "policy_question": 42,
+        "policy_question": 41,
         "refund_change_of_mind": 50,
-        "refund_damaged": 62,
+        "refund_damaged": 63,
         "refund_status": 50,
         "refund_unclear": 16
       }
     },
     "val": {
       "rows": 119,
-      "sha256": "edc3881a66a7c833b9a03c904023998d6d8c683d9ab82748b73ab77bbe8ec232",
+      "sha256": "daa06e692291989d10e44a49106a514f356cf01f064518104af21c7406d8349f",
       "labels": {
         "admin_or_system": 10,
         "greeting": 13,
-        "internal_info": 9,
-        "needs_person": 9,
+        "internal_info": 8,
+        "needs_person": 10,
         "off_topic": 12,
         "order_help": 12,
         "other_customer_data": 7,
         "other_store": 1,
-        "policy_question": 9,
+        "policy_question": 8,
         "refund_change_of_mind": 10,
-        "refund_damaged": 13,
+        "refund_damaged": 14,
         "refund_status": 11,
         "refund_unclear": 3
       }

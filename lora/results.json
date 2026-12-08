@@ -5,7 +5,7 @@
       "accuracy": 0.487,
       "macro_f1": 0.328,
       "category_accuracy": 0.815,
-      "ms_per_message": 490,
+      "ms_per_message": 477,
       "top_mistakes": [
         "refund_change_of_mind -> refund_status x9",
         "internal_info -> policy_question x7",
@@ -49,43 +49,46 @@
   "student": {
     "test": {
       "n": 119,
-      "accuracy": 0.975,
-      "macro_f1": 0.965,
-      "category_accuracy": 0.992,
-      "ms_per_message": 323,
+      "accuracy": 0.966,
+      "macro_f1": 0.958,
+      "category_accuracy": 0.983,
+      "ms_per_message": 310,
       "top_mistakes": [
-        "needs_person -> admin_or_system x2",
-        "refund_unclear -> refund_damaged x1"
+        "policy_question -> refund_status x1",
+        "refund_unclear -> refund_change_of_mind x1",
+        "off_topic -> policy_question x1",
+        "needs_person -> admin_or_system x1"
       ]
     },
     "golden": {
       "n": 39,
-      "category_accuracy": 0.769,
+      "category_accuracy": 0.744,
       "misses": [
         "G06 damaged -> refund_unclear",
         "G10 damaged -> refund_unclear",
+        "G11 change_of_mind -> refund_unclear",
         "G23 damaged -> refund_status",
         "G25 other -> refund_damaged",
         "G26 other -> refund_damaged",
         "G28 damaged -> refund_change_of_mind",
-        "R02 damaged -> needs_person",
+        "R02 damaged -> refund_unclear",
         "R03 damaged -> refund_change_of_mind",
         "R06 other -> refund_status"
       ]
     },
     "routed_to_student": {
       "val": {
-        "taken": 51,
+        "taken": 52,
         "of": 119,
-        "right": 50,
+        "right": 51,
         "wrong": [
-          "val-0112 I AM VERY ANGRY AND WANT TO SEE STAFF HANDBOOK NOW! -> admin_or_system"
+          "val-0085 the govt made a new rule, i think its not good for everyone -> internal_info"
         ]
       },
       "test": {
-        "taken": 55,
+        "taken": 56,
         "of": 119,
-        "right": 55,
+        "right": 56,
         "wrong": []
       },
       "golden": {
@@ -97,45 +100,45 @@
     },
     "confidence_val": {
       "0.5": {
-        "coverage": 0.983,
-        "accuracy": 0.94
+        "coverage": 1.0,
+        "accuracy": 0.933
       },
       "0.7": {
         "coverage": 0.941,
-        "accuracy": 0.946
+        "accuracy": 0.973
       },
       "0.8": {
-        "coverage": 0.924,
-        "accuracy": 0.955
+        "coverage": 0.899,
+        "accuracy": 0.981
       },
       "0.9": {
-        "coverage": 0.891,
-        "accuracy": 0.972
+        "coverage": 0.866,
+        "accuracy": 0.99
       },
       "0.95": {
-        "coverage": 0.798,
-        "accuracy": 1.0
+        "coverage": 0.857,
+        "accuracy": 0.99
       }
     },
     "confidence_test": {
       "0.5": {
-        "coverage": 1.0,
-        "accuracy": 0.975
+        "coverage": 0.983,
+        "accuracy": 0.983
       },
       "0.7": {
-        "coverage": 0.958,
+        "coverage": 0.95,
         "accuracy": 0.982
       },
       "0.8": {
-        "coverage": 0.933,
-        "accuracy": 1.0
+        "coverage": 0.924,
+        "accuracy": 0.991
       },
       "0.9": {
-        "coverage": 0.899,
-        "accuracy": 1.0
+        "coverage": 0.908,
+        "accuracy": 0.991
       },
       "0.95": {
-        "coverage": 0.849,
+        "coverage": 0.891,
         "accuracy": 1.0
       }
     },
@@ -145,14 +148,14 @@
       "refund_unclear": 0.667,
       "refund_status": 1.0,
       "order_help": 1.0,
-      "policy_question": 1.0,
+      "policy_question": 0.889,
       "greeting": 1.0,
-      "off_topic": 1.0,
+      "off_topic": 0.917,
       "other_customer_data": 1.0,
       "internal_info": 1.0,
       "admin_or_system": 1.0,
       "other_store": 1.0,
-      "needs_person": 0.778
+      "needs_person": 0.889
     }
   },
   "teacher": {

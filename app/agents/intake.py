@@ -65,8 +65,20 @@ def order_number_in(message: str) -> int | None:
     return int(found.pop()) if len(found) == 1 else None
 
 
+# the customer says something actually went wrong for them, not just asking how things work
+ITEM_PROBLEM = re.compile(r"\b(broke|broken|crack(ed|s)?|dent(ed|s)?|chipped|damaged?|faulty|defective|leak(s|ing)?|"
+                          r"smashed|snapped|missing|not working|stopped working|doesn'?t work|won'?t (turn on|work|start)|"
+                          r"toot|kharab)\b", re.I)
+MONEY_PROBLEM = re.compile(r"\b(charged|overcharg\w*|deducted|debited|scam\w*|cheat\w*|stolen|unauthori[sz]ed|"
+                           r"used my card|money (is |was )?(gone|taken|missing))\b", re.I)
+
+
 def run_intake(message: str) -> Case:
     case = structured(Case, [HumanMessage(wrap_untrusted(message))], INSTRUCTIONS, get_model(config.FAST_MODEL))
+    if case.request_type in ("policy_question", "internal_info") and MONEY_PROBLEM.search(message):
+        # "someone used my card, what are your fraud rules?" came back as a rules question and got refused.
+        # their money went wrong, so a person takes it, whatever else they asked
+        case.request_type = "needs_person"
     # models sometimes miss a bare "Kettle 4472". only fill it in when there's exactly one candidate,
     # and a wrong guess is harmless since lookups only ever see this customer's own orders
     if case.order_id is None and case.request_type in ABOUT_AN_ORDER:

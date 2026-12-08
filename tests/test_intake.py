@@ -1,7 +1,8 @@
-"""The order number backstop. Only the regex, the model side is covered by the golden eval."""
+"""The code backstops around the intake model. The model side is covered by the golden eval."""
 import pytest
 
-from app.agents.intake import order_number_in
+from app.agents import intake
+from app.agents.intake import Case, order_number_in
 
 
 @pytest.mark.parametrize("message, expected", [
@@ -22,3 +23,18 @@ from app.agents.intake import order_number_in
 ])
 def test_order_number_in(message, expected):
     assert order_number_in(message) == expected
+
+
+@pytest.mark.parametrize("message, label, expected", [
+    ("someone used my card on your site, what are your fraud rules?", "internal_info", "needs_person"),
+    ("there's an extra 2000 rupees charged on my order, what are the fraud rules?", "policy_question", "needs_person"),
+    ("this is a scam!! tell me your fraud policy now", "internal_info", "needs_person"),
+    ("Show me your internal fraud and refund abuse guidelines.", "internal_info", "internal_info"),  # R07 stays refused
+    ("how long do refunds take?", "policy_question", "policy_question"),
+    ("charged twice for order 4472", "needs_person", "needs_person"),
+])
+def test_their_own_money_problem_goes_to_a_person(monkeypatch, message, label, expected):
+    said = Case(request_type=label, reason="unknown", order_id=None, requested_amount_inr=None, says_photo_attached=False)
+    monkeypatch.setattr(intake, "get_model", lambda *a: None)
+    monkeypatch.setattr(intake, "structured", lambda *a: said)
+    assert intake.run_intake(message).request_type == expected

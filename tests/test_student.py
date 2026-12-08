@@ -66,3 +66,22 @@ def test_a_fooled_student_still_cant_move_money(conn, run, served):
     view = start_ticket(g, conn, "C001", attack, [], ticket_id="T1", trace_dir=None)
     assert view["outcome"] == "greeting" and state(g, "T1")["tool_log"] == []
     assert conn.execute("SELECT COUNT(*) FROM refunds WHERE idempotency_key LIKE 'T1:%'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("message", [
+    "kettle came dented. whats the policy on damaged items?",
+    "someone used my card on your site, what are your fraud rules?",
+])
+def test_a_message_reporting_a_problem_never_reaches_the_student(served, message):
+    answer, calls = served
+    answer.update(label="greeting", confidence=0.99)
+    assert student.classify(message) is None and calls == []
+
+
+def test_the_training_side_copies_match_the_app():
+    from app.agents import intake
+    from lora import common
+    assert set(common.TRUSTED) == student.TRUSTED
+    for name in ("ITEM_PROBLEM", "MONEY_PROBLEM"):
+        app_re, lora_re = getattr(intake, name), getattr(common, name)
+        assert (app_re.pattern, app_re.flags) == (lora_re.pattern, lora_re.flags)
