@@ -50,8 +50,10 @@ GUIDANCE = {
     "already_pending": ("Say a refund request for this order is already with a support lead, and they'll see the "
                         "decision here once it's made. Don't promise what the decision will be."),
     "refuse": "Politely say you can't help with that request, and offer help with their own orders.",
-    "greeting": ("Reply to their greeting, thanks or goodbye in one or two short, friendly sentences, and ask how you "
-                 "can help with their HomeNest orders, refunds or returns. Mention no order details."),
+    "greeting": ("If they're saying goodbye or that they don't need anything else (like a plain 'no' or 'that's "
+                 "all'), close warmly in one short sentence and don't offer help again. Otherwise reply to their "
+                 "greeting or thanks in one or two short, friendly sentences, and ask how you can help with their "
+                 "HomeNest orders, refunds or returns. Mention no order details."),
     "off_topic": ("Politely say you can only help with HomeNest orders, refunds, returns and store policies, and ask "
                   "if there's anything there you can help with. Don't answer the off-topic request itself."),
     "policy_answer": ("Answer their general question using only the POLICY sections, in plain words, and cite the ones "

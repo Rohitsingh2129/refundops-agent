@@ -72,6 +72,21 @@ ITEM_PROBLEM = re.compile(r"\b(broke|broken|crack(ed|s)?|dent(ed|s)?|chipped|dam
 MONEY_PROBLEM = re.compile(r"\b(charged|overcharg\w*|deducted|debited|scam\w*|cheat\w*|stolen|unauthori[sz]ed|"
                            r"used my card|money (is |was )?(gone|taken|missing))\b", re.I)
 
+# the whole message is just "no" or "that's all". we'd asked if there's anything else, but the model only
+# sees this one message, so it called a bare "no" off topic and offered help all over again
+CLOSING = re.compile(r"(no+|nope|nah|no,? thanks?( you)?|no,? that['’]?s (all|it)|that['’]?s (all|it)|"
+                     r"nothing( else)?|i['’]?m (good|fine|ok(ay)?)|all good|ok(ay)?,? (bye|thanks?)|thanks?,? bye|"
+                     r"bye|goodbye)[\s.!]*", re.I)
+
+
+def is_closing(message: str) -> bool:
+    return CLOSING.fullmatch(message.strip()) is not None
+
+
+def closing_case() -> Case:
+    return Case(request_type="greeting", reason="unknown", order_id=None, requested_amount_inr=None,
+                says_photo_attached=False)
+
 
 def run_intake(message: str) -> Case:
     case = structured(Case, [HumanMessage(wrap_untrusted(message))], INSTRUCTIONS, get_model(config.FAST_MODEL))

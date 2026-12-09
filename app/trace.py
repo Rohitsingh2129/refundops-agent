@@ -113,9 +113,13 @@ def explain(values: dict, approval: dict | None = None) -> list[dict]:
         bits.append(case["reason"].replace("_", " "))
     bits.append(f"{len(values.get('attachments') or [])} photo(s)")
     by = values.get("intake_by") or config.FAST_MODEL
-    reader = "intake student (LoRA on Qwen2.5-0.5B)" if by == "student" else _model(by)
-    steps.append({"who": "model", "model": reader, "what": "Read the request",
-                  "detail": ", ".join(bits).capitalize() + "."})
+    if by == "code":
+        steps.append({"who": "code", "what": "Read the request",
+                      "detail": "A short no or goodbye, so no model needed. Greeting, 0 photo(s)."})
+    else:
+        reader = "intake student (LoRA on Qwen2.5-0.5B)" if by == "student" else _model(by)
+        steps.append({"who": "model", "model": reader, "what": "Read the request",
+                      "detail": ", ".join(bits).capitalize() + "."})
 
     pref = (values.get("memory") or {}).get("contact_preference")
     if pref:
