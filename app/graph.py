@@ -17,7 +17,7 @@ from langgraph.types import interrupt
 from app import config, guard, memory
 from app.agents import refund, student
 from app.agents.checker import check_reply
-from app.agents.intake import run_intake
+from app.agents.intake import closing_case, is_closing, run_intake
 from app.agents.messaging import run_messaging
 from app.llm import get_model, with_backup
 from app.rag.retrieve import PolicyRetriever
@@ -111,8 +111,12 @@ def build_graph(deps: Deps, checkpointer=None):
     # nodes
 
     def intake(state: TicketState) -> dict:
-        # the small model first when it's switched on, it hands back None for anything it isn't sure of
-        case, by = student.classify(state["message"]), "student"
+        if is_closing(state["message"]):
+            # just "no" or "that's all", nothing for a model to read
+            case, by = closing_case(), "code"
+        else:
+            # the small model first when it's switched on, it hands back None for anything it isn't sure of
+            case, by = student.classify(state["message"]), "student"
         if case is None:
             case, by = run_intake(state["message"]), config.FAST_MODEL
         if deps.store is None:
