@@ -33,6 +33,7 @@ def fallback_reply(outcome: str, facts: dict) -> str:
                            "You'll see their decision here once it's made.",
         "refuse": "Sorry, I can't help with that. I'm happy to help with questions about your own orders.",
         "greeting": "Hi, thanks for getting in touch with HomeNest. How can I help with your orders today?",
+        "goodbye": "Thanks for chatting with HomeNest. Have a good day!",
         "off_topic": "Sorry, I can only help with HomeNest orders, refunds, returns and our store policies. "
                      "Is there anything there I can help with?",
         "policy_answer": "I couldn't put together a clear answer to that just now. Our team can help, or if it's "

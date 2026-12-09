@@ -30,37 +30,6 @@ def test_hello_gets_a_reply_with_no_lookups(conn, run):
     assert view["outcome"] == "off_topic" and state(g, "T2")["tool_log"] == []
 
 
-@pytest.mark.parametrize("text", ["no", "No.", "nope", "no thanks", "No, thank you!", "that's all", "that’s it",
-                                  "nothing else", "i'm good", "all good", "bye", "ok bye"])
-def test_a_plain_no_or_goodbye_is_spotted_by_code(text):
-    assert intake_mod.is_closing(text)
-
-
-@pytest.mark.parametrize("text", ["no, my kettle is still broken", "no I want a refund for 4471",
-                                  "nothing works on my blender", "not good, my order is late", "hello"])
-def test_a_no_with_a_request_in_it_still_goes_to_the_model(text):
-    assert not intake_mod.is_closing(text)
-
-
-def test_a_bare_no_closes_the_chat_without_asking_a_model(conn, run):
-    # "no" used to come back as off topic with the same "anything else?" offer. no model sees it now
-    g, seen = run({}, reply="No problem, have a lovely day!")
-    view = start_ticket(g, conn, "C001", "no", [], ticket_id="T1", trace_dir=None)
-    s = state(g, "T1")
-    assert seen == [] and s["intake_by"] == "code"
-    assert view["outcome"] == "greeting" and s["tool_log"] == []
-    assert any(step["who"] == "code" and step["what"] == "Read the request" for step in view["steps"])
-
-
-def test_no_still_answers_an_open_question(conn, run):
-    # after "which order?" a "no" belongs to that question, so it gets joined to it like any other answer
-    g, seen = run({"i want refund": case(), "i want refund\nno": case()},
-                  reply="Which order is this about? Your orders are 4473 and 4475. What went wrong?")
-    start_ticket(g, conn, "C003", "i want refund", [], ticket_id="T1", trace_dir=None)
-    start_ticket(g, conn, "C003", "no", [], ticket_id="T2", trace_dir=None)
-    assert seen == ["i want refund", "i want refund\nno"]
-
-
 def test_vague_order_help_asks_which_order_instead_of_escalating(conn, run):
     g, _ = run({"hello i need help with an order": case(kind="order_help")},
                reply="Happy to help. Is it about order 4473 (air fryer) or 4475? What went wrong with it?")

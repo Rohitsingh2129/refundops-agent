@@ -23,7 +23,7 @@ def _route(values: dict) -> str | None:
     outcome = values.get("outcome")
     if outcome in ("refuse", "escalate") and not tools:
         return outcome
-    if outcome in ("greeting", "off_topic"):
+    if outcome in ("greeting", "goodbye", "off_topic"):
         return "chat"
     if outcome == "policy_answer":
         return "policy"
@@ -115,11 +115,13 @@ def explain(values: dict, approval: dict | None = None) -> list[dict]:
     by = values.get("intake_by") or config.FAST_MODEL
     if by == "code":
         steps.append({"who": "code", "what": "Read the request",
-                      "detail": "A short no or goodbye, so no model needed. Greeting, 0 photo(s)."})
+                      "detail": "A plain no, ok or goodbye, so no model needed."})
     else:
         reader = "intake student (LoRA on Qwen2.5-0.5B)" if by == "student" else _model(by)
         steps.append({"who": "model", "model": reader, "what": "Read the request",
                       "detail": ", ".join(bits).capitalize() + "."})
+    if values.get("linked_order"):
+        steps.append({"who": "code", "what": "Linked the order", "detail": values["linked_order"]})
 
     pref = (values.get("memory") or {}).get("contact_preference")
     if pref:

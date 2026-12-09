@@ -48,7 +48,7 @@ class Backup:
 
 
 def _graph(conn, monkeypatch, case: Case, model):
-    monkeypatch.setattr(graph_mod, "run_intake", lambda message: case)
+    monkeypatch.setattr(graph_mod, "run_intake", lambda message, previous=None: case)
     monkeypatch.setattr(graph_mod, "run_messaging",
                         lambda outcome, facts, chunks, message, feedback=None: Reply(message="Done.", citations=[]))
     deps = Deps(conn=conn, gateway=PaymentGateway(conn), retriever=get_retriever(), kg=build_kg(conn), model=model)

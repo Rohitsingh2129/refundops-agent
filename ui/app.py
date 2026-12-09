@@ -84,7 +84,7 @@ OUTCOME_LABEL = {
     "deny_regional_deadline": "Past the reporting deadline", "deny_window": "Past the return window",
     "policy_answer": "Policy answer", "already_pending": "Already with a support lead",
     # plain conversation, no badge needed
-    "greeting": "", "off_topic": "",
+    "greeting": "", "goodbye": "", "off_topic": "",
 }
 # what the order card says once a refund is in play
 REFUND_PILL = {"refunded": ("Refunded", "ok"), "awaiting_approval": ("Waiting for approval", "wait"),
@@ -140,7 +140,7 @@ HOW_IT_WORKS = """
 | Input guard | code | Hides emails and phone numbers before any model sees them, and flags text that tries to give the AI orders. |
 | intake | small LLM | Sorts the message: what kind of request, which order, what went wrong. It doesn't decide anything. |
 | Routing | code | Picks the path from that. A message about an order with no number gets a list of the customer's own orders. |
-| chat | small LLM | A hello, a thanks or something off topic gets a short reply. No lookups and no tools here. |
+| chat | small LLM | A hello, a thanks or something off topic gets a short reply. No lookups and no tools here. A plain no, ok or bye just closes the chat, no model needed. |
 | policy | code + small LLM | General questions ("how long do refunds take?") are answered from the customer policies only, with citations. Internal docs are never searched. |
 | gather | code | Looks the order up on this customer's account only, then runs the refund rules: 30 day window, sale items, delivery, Canada's 14 day damage deadline, photo. |
 | refund_agent | large LLM | Only runs for eligible orders. Searches the policy and asks for the refund. For a damaged item it reads a short skill with the steps first. If it burns through its token budget, a person takes over. |

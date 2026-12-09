@@ -5,9 +5,10 @@ heads up: customer calls still trust the X-Customer-Id header, a real deployment
     uvicorn app.api:api --reload
 """
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app import config, tickets
 from app.service import (App, check_customer, check_staff, customer_orders, lead_for, list_customers, open_app,
@@ -28,7 +29,8 @@ api = FastAPI(title="HomeNest refund agent", lifespan=lifespan)
 
 
 class NewTicket(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    # stripped first, so a message of just spaces gets turned away like an empty one
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     attachments: list[str] = Field(default_factory=list, max_length=5)
 
 

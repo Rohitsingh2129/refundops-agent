@@ -25,7 +25,7 @@ def with_memory(conn, monkeypatch):
     store, shown = InMemoryStore(), []
 
     def setup(cases: dict[str, Case]):
-        monkeypatch.setattr(graph_mod, "run_intake", lambda message: cases[message])
+        monkeypatch.setattr(graph_mod, "run_intake", lambda message, previous=None: cases[message])
 
         def messaging(outcome, facts, chunks, message, feedback=None):
             shown.append(facts)
@@ -53,6 +53,18 @@ def test_the_second_ticket_knows_c002_prefers_email(conn, with_memory):
     start_ticket(g, conn, "C001", "hi", [], ticket_id="T3", trace_dir=None)
     assert "contact_preference" not in shown[-1]
     assert memory.recall(store, "C001") == {}
+
+
+def test_a_true_noted_preference_passes_the_checker(conn, with_memory, monkeypatch):
+    # the checker never got the saved preference, so a true "noted you prefer email" got swapped for the template
+    setup, _, _ = with_memory
+    text = "please email me any updates, where's my refund for 4471?"
+    g = setup({text: _case(pref="email")})
+    monkeypatch.setattr(graph_mod, "run_messaging", lambda outcome, facts, chunks, message, feedback=None: Reply(
+        message="Order 4471 has been delivered. We've noted your preference for email updates.", citations=[]))
+    start_ticket(g, conn, "C002", text, [], ticket_id="T1", trace_dir=None)
+    s = g.get_state({"configurable": {"thread_id": "T1"}}).values
+    assert s["check"]["ok"] and s["reply_source"] == "llm"
 
 
 def test_only_preferences_on_the_list_can_be_stored():

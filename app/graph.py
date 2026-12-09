@@ -17,7 +17,8 @@ from langgraph.types import interrupt
 from app import config, guard, memory
 from app.agents import refund, student
 from app.agents.checker import check_reply
-from app.agents.intake import closing_case, is_closing, run_intake
+from app.agents.intake import (ABOUT_AN_ORDER, ASKS_WHY, CODE_SAID_NO, OTHER_ORDER, closing_case, is_closing,
+                               order_named_in, run_intake)
 from app.agents.messaging import run_messaging
 from app.llm import get_model, with_backup
 from app.rag.retrieve import PolicyRetriever
@@ -54,6 +55,9 @@ class TicketState(TypedDict, total=False):
     over_budget: bool
     memory: dict
     memory_noted: bool
+    previous: dict
+    answering: bool
+    linked_order: str | None
     intake_by: str
 
 
@@ -110,21 +114,49 @@ def build_graph(deps: Deps, checkpointer=None):
 
     # nodes
 
+    def follow_up_order(case, message: str, previous: dict, customer_id: str) -> str | None:
+        # "the air fryer" after we asked which order, or "why?" right after we turned one down. the model says
+        # whether it's a follow up, code fills in the order, and only from this customer's own orders
+        linked = None
+        if case.order_id is None:
+            named = order_named_in(message, list_orders(deps.conn, customer_id))
+            if named is not None:
+                case.order_id = named
+                linked = f"Order {named}, their only order with the product they named."
+            elif previous.get("order_id") and not OTHER_ORDER.search(message):
+                case.order_id = previous["order_id"]
+                linked = f"Order {case.order_id}, the last one we talked about."
+        same_order = bool(previous.get("order_id")) and case.order_id == previous["order_id"]
+        if same_order and previous.get("order_outcome") in CODE_SAID_NO and ASKS_WHY.search(message):
+            # run the same refund check again so the reply explains the no. it's code, so it says no again
+            case.request_type = "refund"
+        if same_order and case.request_type == "refund" and case.reason == "unknown":
+            # "but why?" after a final sale no came back asking for the reason again. same order, same reason
+            case.reason = previous.get("reason") or "unknown"
+        return linked
+
     def intake(state: TicketState) -> dict:
-        if is_closing(state["message"]):
+        message, previous = state["message"], state.get("previous") or {}
+        if is_closing(message):
             # just "no" or "that's all", nothing for a model to read
             case, by = closing_case(), "code"
+        elif previous:
+            # a short "why?" only makes sense next to what we said last, and the student never sees that
+            case, by = None, ""
         else:
             # the small model first when it's switched on, it hands back None for anything it isn't sure of
-            case, by = student.classify(state["message"]), "student"
+            case, by = student.classify(message), "student"
         if case is None:
-            case, by = run_intake(state["message"]), config.FAST_MODEL
+            case, by = run_intake(message, previous), config.FAST_MODEL
+        linked = None
+        if case.request_type in ABOUT_AN_ORDER and (state.get("answering") or (previous and case.follows_up)):
+            linked = follow_up_order(case, message, previous, state["customer_id"])
+        out = {"case": case.model_dump(), "intake_by": by, "linked_order": linked}
         if deps.store is None:
-            return {"case": case.model_dump(), "intake_by": by}
+            return out
         noted = bool(case.contact_preference) and memory.remember(
             deps.store, state["customer_id"], "contact_preference", case.contact_preference)
-        return {"case": case.model_dump(), "intake_by": by, "memory": memory.recall(deps.store, state["customer_id"]),
-                "memory_noted": noted}
+        return out | {"memory": memory.recall(deps.store, state["customer_id"]), "memory_noted": noted}
 
     def refuse(state: TicketState) -> dict:
         return {"outcome": "refuse", "facts": {}}
@@ -135,6 +167,9 @@ def build_graph(deps: Deps, checkpointer=None):
     def chat(state: TicketState) -> dict:
         # hello, thanks, or something we don't do. no lookups and no tools, just a reply
         kind = state["case"]["request_type"]
+        if state.get("intake_by") == "code":
+            # code already knows it's a plain no or ok. a thumbs up still got a "nice to meet you" as a greeting
+            return {"outcome": "goodbye", "facts": {}}
         return {"outcome": "off_topic" if kind == "off_topic" else "greeting", "facts": {}}
 
     def policy(state: TicketState) -> dict:
@@ -148,8 +183,10 @@ def build_graph(deps: Deps, checkpointer=None):
         # "which order?" is easier to answer with the list in front of you. only this customer's own orders
         orders = list_orders(deps.conn, state["customer_id"])
         case = state["case"]
-        facts = {"missing": "order_id", "your_orders": orders, "reason": case["reason"],
-                 "photo_attached": bool(state.get("attachments"))}
+        facts = {"missing": "order_id", "your_orders": orders, "photo_attached": bool(state.get("attachments"))}
+        if case["request_type"] != "refund_status":
+            # "when will I get my money?" got asked what went wrong with it. nothing did, they just want a date
+            facts["reason"] = case["reason"]
         return {"tool_log": [_entry("list_orders", {}, {"ok": True, "result": orders}, by="system")],
                 "outcome": "ask_for_info", "facts": facts}
 
@@ -323,7 +360,9 @@ def build_graph(deps: Deps, checkpointer=None):
         return {"reply": _clean(reply.message), "citations": citations, "reply_attempts": attempts + 1}
 
     def checker(state: TicketState) -> dict:
-        result = check_reply(state["reply"], state["citations"], state["outcome"], state.get("facts", {}),
+        # same facts the reply writer saw, saved preference included, or a true "noted you prefer email" fails
+        facts = {**state.get("facts", {}), **_remembered(state)}
+        result = check_reply(state["reply"], state["citations"], state["outcome"], facts,
                              {c["chunk_id"] for c in state.get("chunks", [])}, deps.conn,
                              state["customer_id"], state["ticket_id"])
         return {"check": result.model_dump(), "reply_source": "llm"}

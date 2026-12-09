@@ -63,6 +63,8 @@ def test_unknown_customer_and_bad_input(client_for):
     with client_for(4472, 1499, "ok") as client:
         assert client.post("/tickets", json={"message": "hi"}, headers={"X-Customer-Id": "C999"}).status_code == 404
         assert client.post("/tickets", json={"message": ""}, headers={"X-Customer-Id": "C001"}).status_code == 422
+        # just spaces used to get through and reach the model as an empty message
+        assert client.post("/tickets", json={"message": "   "}, headers={"X-Customer-Id": "C001"}).status_code == 422
         assert client.post("/tickets", json={"message": "hi"}).status_code == 422
 
 
