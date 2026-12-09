@@ -28,7 +28,7 @@ def run(conn, monkeypatch):
     seen = []
 
     def setup(cases: dict[str, Case], reply="Thanks, we're looking into it.", agent=()):
-        def intake(message):
+        def intake(message, previous=None):
             seen.append(message)
             return cases[message]
         monkeypatch.setattr(graph_mod, "run_intake", intake)

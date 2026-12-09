@@ -56,7 +56,8 @@ def start_ticket(graph, conn, customer_id: str, message: str, attachments: list[
         files = [*before.get("attachments", []), *files]
     # pii is masked here, before the graph, so raw phone numbers never land in state, checkpoints or traces
     state = {"ticket_id": ticket_id, "customer_id": customer_id, "region": row["region"],
-             "attachments": files, **prepare(message)}
+             "attachments": files, **prepare(message), "answering": bool(earlier),
+             "previous": {} if earlier else _previous(graph, conn, latest)}
     conn.execute("INSERT INTO tickets (ticket_id, customer_id, status, follow_up_of, conversation_id, customer_text) "
                  "VALUES (?, ?, 'open', ?, ?, ?)", (ticket_id, customer_id, earlier, conversation, own_text))
     conn.commit()
@@ -107,7 +108,8 @@ def pending_approvals(graph, conn) -> list[dict]:
 
 def _latest_recent(conn, customer_id: str):
     # the customer's newest ticket, if it's recent enough to count as the same conversation
-    row = conn.execute("SELECT ticket_id, conversation_id, outcome, created_at >= datetime('now', ?) AS recent "
+    row = conn.execute("SELECT ticket_id, customer_id, conversation_id, outcome, status, order_id, "
+                       "created_at >= datetime('now', ?) AS recent "
                        "FROM tickets WHERE customer_id = ? ORDER BY rowid DESC LIMIT 1",
                        (f"-{config.FOLLOW_UP_MINUTES} minutes", customer_id)).fetchone()
     return row if row is not None and row["recent"] else None
@@ -121,6 +123,27 @@ def _open_question(graph, row) -> str | None:
     if len(graph.get_state(_config(row["ticket_id"])).values.get("message", "")) > 3000:
         return None
     return row["ticket_id"]
+
+
+def _outcome(row) -> str | None:
+    return "awaiting_approval" if row["status"] == "awaiting_approval" else row["outcome"]
+
+
+def _previous(graph, conn, row) -> dict:
+    # what we last told them in this chat, so "why?" or "when will I get it?" still knows what it's about
+    if row is None:
+        return {}
+    previous = {"outcome": _outcome(row)}
+    # the last order we talked about can be a few messages back, "thanks" then "when will I get the money?".
+    # a ticket row only gets an order once a lookup found it on their account
+    about = conn.execute("SELECT ticket_id, outcome, status, order_id FROM tickets WHERE customer_id = ? "
+                         "AND conversation_id = ? AND order_id IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                         (row["customer_id"], row["conversation_id"] or row["ticket_id"])).fetchone()
+    if about is not None:
+        case = graph.get_state(_config(about["ticket_id"])).values.get("case") or {}
+        previous |= {"order_id": about["order_id"], "order_outcome": _outcome(about),
+                     "reason": case.get("reason", "unknown")}
+    return previous
 
 
 def _pending_interrupt(graph, ticket_id: str) -> dict | None:

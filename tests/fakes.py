@@ -48,6 +48,6 @@ def damaged(order_id: int) -> Case:
 
 
 def stub_language(monkeypatch: pytest.MonkeyPatch, case: Case, reply_text: str) -> None:
-    monkeypatch.setattr(graph_mod, "run_intake", lambda message: case)
+    monkeypatch.setattr(graph_mod, "run_intake", lambda message, previous=None: case)
     monkeypatch.setattr(graph_mod, "run_messaging",
                         lambda outcome, facts, chunks, message, feedback=None: Reply(message=reply_text, citations=[]))
