@@ -688,6 +688,23 @@ def decide(session: dict | None, ticket_id: str | None, decision: str, note: str
     return done, "", *load_queue(session)
 
 
+def open_reject(ticket_id: str | None):
+    if not ticket_id:
+        return gr.skip(), gr.skip(), gr.skip(), "**Pick a ticket first.**"
+    return gr.update(visible=True), gr.update(visible=False), gr.skip(), ""
+
+
+def close_reject():
+    return gr.update(visible=False), gr.update(visible=True), ""
+
+
+def confirm_reject(session: dict | None, ticket_id: str | None, note: str):
+    out = decide(session, ticket_id, "reject", note)
+    # decide clears the note only when it went through. otherwise keep the box open so they can fix it
+    done = out[1] == ""
+    return *out, gr.update(visible=not done), gr.update(visible=done)
+
+
 def reset(session: dict | None):
     try:
         backend().reset(_token(session))
@@ -756,12 +773,17 @@ def build_ui() -> gr.Blocks:
                         with gr.Column(scale=2, variant="panel"):
                             pick = gr.Dropdown(choices=[], label="Review ticket")
                             details = gr.Markdown("Pick a ticket to review it here.")
-                            note = gr.Textbox(label="Reason for rejecting", lines=2, max_length=500,
-                                              placeholder="Needed to reject. The customer sees this, so keep it plain "
-                                                          "and leave out internal details.")
                             with gr.Row():
                                 approve_btn = gr.Button("Approve refund", variant="primary")
                                 reject_btn = gr.Button("Reject", variant="stop")
+                            # only shows up once they hit reject
+                            with gr.Column(visible=False) as reject_box:
+                                note = gr.Textbox(label="Reason for rejecting", lines=2, max_length=500,
+                                                  placeholder="The customer sees this, so keep it plain and leave "
+                                                              "out internal details.")
+                                with gr.Row():
+                                    confirm_btn = gr.Button("Confirm rejection", variant="stop")
+                                    cancel_btn = gr.Button("Cancel", variant="secondary")
                             result = gr.Markdown()
                         with gr.Column(scale=3, variant="panel"):
                             photos = gr.Gallery(label="Customer photos", columns=3, height=320, object_fit="contain",
@@ -804,10 +826,15 @@ def build_ui() -> gr.Blocks:
 
         queue_tab.select(load_queue, session, queue_outputs)
         load_btn.click(load_queue, session, queue_outputs)
+        reject_outputs = [reject_box, reject_btn, note]
         pick.change(show_review, [session, pick], [details, photos])
-        approve_btn.click(lambda s, tid: decide(s, tid, "approve"), [session, pick], [result, note, *queue_outputs])
-        reject_btn.click(lambda s, tid, n: decide(s, tid, "reject", n), [session, pick, note],
-                         [result, note, *queue_outputs])
+        pick.change(close_reject, None, reject_outputs, queue=False)
+        signout_btn.click(close_reject, None, reject_outputs, queue=False)
+        reject_btn.click(open_reject, pick, [*reject_outputs, result], queue=False)
+        cancel_btn.click(close_reject, None, reject_outputs, queue=False)
+        approve_btn.click(lambda s, tid: decide(s, tid, "approve"), [session, pick], [result, note, *queue_outputs]) \
+            .then(close_reject, None, reject_outputs, queue=False)
+        confirm_btn.click(confirm_reject, [session, pick, note], [result, note, *queue_outputs, reject_box, reject_btn])
         reset_btn.click(reset, session, [result, *queue_outputs])
     return demo
 
