@@ -60,7 +60,7 @@ SAMPLES = {
 
 # what each seeded order is there to show, from the scenario map in fixtures/README.md
 SCENARIOS = {
-    4471: "Arrived damaged. Rs 6,499 is over the Rs 5,000 limit, so it waits for a support lead. Canada terms and the BlendPro warranty apply.",
+    4471: "Arrived damaged. Rs 6,499 is over the Rs 5,000 limit, so it waits for a support lead. Canada terms and the BlendPro warranty apply. Approve it on the staff side.",
     4472: "Damaged or change of mind, refunded straight away.",
     4473: "Delivered 40 days ago, past the 30 day window, so it's denied.",
     4474: "Shipped but not delivered yet, so there's nothing to refund.",
@@ -351,7 +351,7 @@ def ticket_markdown(t: dict) -> str:
     if t["status"] == "awaiting_approval":
         amount = t["approval_request"]["amount_inr"]
         parts.append(f"Your refund of Rs {amount:,} is above Rs 5,000, so a support lead checks it before any money "
-                     "moves. In this demo you can be that lead: sign out and sign in as support staff.")
+                     "moves. You'll see their decision here.")
     if t.get("reply"):
         parts.append(t["reply"])
     note = t.get("lead_note")
