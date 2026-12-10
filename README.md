@@ -223,7 +223,7 @@ python -m app.cli reject <ticket_id> --as lead-anita --note "the photo shows wea
 Tests and evals:
 
 ```bash
-python -m pytest -q              # 212 tests, no LLM needed (scripted fake model)
+python -m pytest -q              # 213 tests, no LLM needed (scripted fake model)
 python -m evals.retrieval_eval   # retrieval quality and leak check
 python -m evals.run              # full golden eval against the configured model
 ```

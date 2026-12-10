@@ -105,6 +105,29 @@ def test_full_approval_flow_with_a_photo(blender, tmp_path):
     assert chat[3]["metadata"]["title"] == "Policy sections cited"
 
 
+def test_reason_box_only_shows_up_for_a_reject(blender, tmp_path):
+    emily = signed_in(ui.CUSTOMER, "C002", config.CUSTOMER_PASSWORD)
+    lead = signed_in(ui.STAFF, "lead-test", "test-token")
+    _, _, pending = ui.show_pending(emily, {"text": "order 4471 arrived cracked", "files": [photo(tmp_path)]}, [])
+    ui.send(emily, pending, [])
+    pick = ui.load_queue(lead)[2].value
+
+    assert ui.open_reject(None)[-1] == "**Pick a ticket first.**"
+    box, button, _, said = ui.open_reject(pick)
+    assert box["visible"] is True and button["visible"] is False and said == ""
+    assert ui.close_reject() == (gr.update(visible=False), gr.update(visible=True), "")
+
+    # no reason yet, so the box stays open and nothing is decided
+    out = ui.confirm_reject(lead, pick, "  ")
+    assert "Add a short note" in out[0] and out[-2]["visible"] is True and out[-1]["visible"] is False
+    assert len(ui.load_queue(lead)[1]) == 1
+
+    out = ui.confirm_reject(lead, pick, "The photo shows wear, not shipping damage.")
+    assert "Rejected by a support lead" in out[0] and out[1] == ""
+    assert out[-2]["visible"] is False and out[-1]["visible"] is True
+    assert ui.load_queue(lead)[1] == []
+
+
 def test_follow_up_ticket_gets_the_earlier_photos(blender, tmp_path):
     first = ui.save_photos("T-aaa", ui.check_photos([photo(tmp_path, "a.png", "PNG")]))
     second = ui.save_photos("T-bbb", ui.check_photos([photo(tmp_path)]), carry_from="T-aaa")
