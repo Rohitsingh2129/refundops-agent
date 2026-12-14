@@ -773,7 +773,7 @@ def build_ui() -> gr.Blocks:
                         with gr.Column(scale=2, variant="panel"):
                             pick = gr.Dropdown(choices=[], label="Review ticket")
                             details = gr.Markdown("Pick a ticket to review it here.")
-                            with gr.Row():
+                            with gr.Row() as decide_row:
                                 approve_btn = gr.Button("Approve refund", variant="primary")
                                 reject_btn = gr.Button("Reject", variant="stop")
                             # only shows up once they hit reject
@@ -826,7 +826,7 @@ def build_ui() -> gr.Blocks:
 
         queue_tab.select(load_queue, session, queue_outputs)
         load_btn.click(load_queue, session, queue_outputs)
-        reject_outputs = [reject_box, reject_btn, note]
+        reject_outputs = [reject_box, decide_row, note]
         pick.change(show_review, [session, pick], [details, photos])
         pick.change(close_reject, None, reject_outputs, queue=False)
         signout_btn.click(close_reject, None, reject_outputs, queue=False)
@@ -834,7 +834,7 @@ def build_ui() -> gr.Blocks:
         cancel_btn.click(close_reject, None, reject_outputs, queue=False)
         approve_btn.click(lambda s, tid: decide(s, tid, "approve"), [session, pick], [result, note, *queue_outputs]) \
             .then(close_reject, None, reject_outputs, queue=False)
-        confirm_btn.click(confirm_reject, [session, pick, note], [result, note, *queue_outputs, reject_box, reject_btn])
+        confirm_btn.click(confirm_reject, [session, pick, note], [result, note, *queue_outputs, reject_box, decide_row])
         reset_btn.click(reset, session, [result, *queue_outputs])
     return demo
 
